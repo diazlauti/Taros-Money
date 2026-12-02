@@ -5396,3 +5396,97 @@ color: var(--error);
   letter-spacing: 0.08em;
   user-select: all;
 }
+
+/* Escanear ticket (Nuevo gasto). */
+.escanear {
+display: flex;
+flex-direction: column;
+gap: var(--space-2);
+}
+
+.btn-escanear {
+display: inline-flex;
+align-items: center;
+justify-content: center;
+gap: var(--space-2);
+min-height: var(--tap);
+width: 100%;
+}
+
+.btn-escanear i {
+font-size: var(--icon-md);
+}
+
+.escanear-estado:empty {
+display: none;
+}
+
+.escanear-progreso {
+display: flex;
+flex-direction: column;
+gap: var(--space-2);
+}
+
+.escanear-progreso-cabeza {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: var(--space-2);
+font-size: var(--text-sm);
+color: var(--color-text-dim);
+}
+
+.escanear-barra {
+display: block;
+height: var(--space-2);
+border-radius: var(--radius-pill);
+background: var(--color-skeleton);
+overflow: hidden;
+}
+
+.escanear-barra-relleno {
+display: block;
+height: 100%;
+width: var(--pct);
+border-radius: inherit;
+background: var(--color-accent);
+transition: width var(--dur-slow) var(--ease-out);
+}
+
+/* Mientras baja el lector no hay porcentaje: una franja que va y viene. */
+.escanear-barra--espera .escanear-barra-relleno {
+width: 30%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .escanear-barra--espera .escanear-barra-relleno {
+    animation: escanear-espera 1.2s var(--ease-out) infinite alternate;
+  }
+}
+
+@keyframes escanear-espera {
+  from { transform: translateX(-10%); }
+  to { transform: translateX(240%); }
+}
+
+.escanear-hecho,
+.escanear-vacio {
+margin: 0;
+font-size: var(--text-sm);
+}
+
+.escanear-hecho {
+display: flex;
+align-items: flex-start;
+gap: var(--space-2);
+color: var(--color-ingreso);
+}
+
+.escanear-hecho i {
+font-size: var(--icon-md);
+flex-shrink: 0;
+}
+
+.escanear-vacio {
+color: var(--color-text-dim);
+}
