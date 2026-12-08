@@ -2,6 +2,7 @@ import { useState } from "react";
 import { confirmarGastoDeMail, descartarGastoDeMail, ignorarRemitenteMail } from "../api";
 import { agregarMovimiento, borrarMovimiento, descartarPendientes, editarMovimiento } from "../sinConexion";
 import { useAvisos } from "../avisos";
+import { quitarCapturaMP } from "../capturasMP";
 import { useConfirmar } from "../confirmar";
 import { fmtMoney, parseMonto } from "../format";
 import { useValidacion } from "../hooks";
@@ -52,7 +53,11 @@ export default function EditarMovimientoDialog({ movimiento, tipo, categorias, c
   // Mercado Pago no se ofrece: ignorarlo cortaría todos sus gastos.
   // Lo mandó por WhatsApp: no vino de un mail, no hay remitente para ignorar.
   const deWhatsApp = movimiento.origenMail === "WhatsApp";
-  const puedeIgnorar = movimiento.aRevisar && movimiento.origenMail && movimiento.origenMail !== "Mercado Pago" && !deWhatsApp;
+  // Leído de una captura o resumen de Mercado Pago: espera en este
+  // dispositivo; al confirmarlo se carga como cualquier gasto.
+  const deCaptura = !!movimiento.idCaptura;
+  const puedeIgnorar =
+    movimiento.aRevisar && movimiento.origenMail && movimiento.origenMail !== "Mercado Pago" && !deWhatsApp && !deCaptura;
   const [ignorar, setIgnorar] = useState(false);
   const v = useValidacion(form, (f) => validarMovimiento(f, esGasto));
 
@@ -89,7 +94,11 @@ export default function EditarMovimientoDialog({ movimiento, tipo, categorias, c
       let deFondo = false;
       // Un cambio común se ve al cerrar y se sube de fondo (la fila dice
       // «Guardando…»). Confirmar lo de un mail sigue esperando a Google.
-      if (sinConfirmar) await confirmarGastoDeMail(movimiento.idMail, cambios);
+      if (deCaptura) {
+        // Se ve al cerrar y se sube de fondo, como un gasto nuevo.
+        ({ enCola, deFondo } = await agregarMovimiento("gasto", cambios, { deFondo: true }));
+        quitarCapturaMP(movimiento.idCaptura);
+      } else if (sinConfirmar) await confirmarGastoDeMail(movimiento.idMail, cambios);
       else
         ({ enCola, deFondo } = await editarMovimiento(tipo, movimiento, criterio, cambios, {
           deFondo: !movimiento.aRevisar,
@@ -148,7 +157,8 @@ export default function EditarMovimientoDialog({ movimiento, tipo, categorias, c
     setBorrando(true);
     setError("");
     try {
-      if (sinConfirmar) await descartarGastoDeMail(movimiento.idMail);
+      if (deCaptura) quitarCapturaMP(movimiento.idCaptura);
+      else if (sinConfirmar) await descartarGastoDeMail(movimiento.idMail);
       else await borrarMovimiento(tipo, movimiento, criterio);
       playBorrar();
       if (sinConfirmar) avisar("Gasto descartado");
@@ -200,9 +210,14 @@ export default function EditarMovimientoDialog({ movimiento, tipo, categorias, c
       <form className="form" onSubmit={guardar} noValidate>
         {movimiento.aRevisar && (
           <p className="aviso-inline">
-            <i className={deWhatsApp ? "ph ph-whatsapp-logo" : "ph ph-envelope-simple"} aria-hidden="true" />
+            <i
+              className={deWhatsApp ? "ph ph-whatsapp-logo" : deCaptura ? "ph ph-list-magnifying-glass" : "ph ph-envelope-simple"}
+              aria-hidden="true"
+            />
             {deWhatsApp
               ? "Lo mandaste por WhatsApp. Elegí la categoría y la cuenta, y confirmalo."
+              : deCaptura
+              ? "Salió de lo que subiste de Mercado Pago. Revisá el monto, elegí la categoría y la cuenta, y confirmalo."
               : sinMonto
               ? `Lo encontramos en un mail de ${movimiento.origenMail}, pero no decía el precio. Poné cuánto gastaste, elegí la categoría y la cuenta, y confirmalo.`
               : `Lo encontramos en un mail de ${movimiento.origenMail}. Revisá el monto, elegí la categoría y la cuenta, y confirmalo.`}

@@ -45,6 +45,7 @@ export default function NuevoMovimientoDialog({
   onClose,
   onGuardado,
   onCuentaCreada,
+  onMovimientos,
 }) {
   const { avisar } = useAvisos();
   // La cuenta recién creada desde acá se usa ya, sin esperar la recarga.
@@ -222,7 +223,7 @@ export default function NuevoMovimientoDialog({
           </label>
         </div>
 
-        {tipo === "gasto" && <EscanearTicket onLeido={usarTicket} />}
+        {tipo === "gasto" && <EscanearTicket onLeido={usarTicket} onMovimientos={onMovimientos} />}
 
         {frecuentes.length > 0 && (
           <fieldset className="field">

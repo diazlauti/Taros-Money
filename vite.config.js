@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 
 // Lector de tickets (src/lectorTexto.js): tesseract.js necesita su worker y
-// su motor (wasm) como archivos sueltos. Se sirven desde /ocr/ (de la propia
+// su motor (wasm) como archivos sueltos, y pdf.js su worker. Se sirven desde /ocr/ (de la propia
 // app, no de otra página) copiándolos de node_modules, así quedan siempre en
 // la misma versión que la librería. El español (spa.traineddata.gz) está en
 // public/ocr/. Nada de esto entra en la app de entrada: baja la primera vez
@@ -19,6 +19,9 @@ const ARCHIVOS_OCR = {
       (f) => [f, join(dirname(require.resolve('tesseract.js-core/package.json')), f)],
     ),
   ),
+  // PDFs (pdf.js): el worker que saca el texto. La versión "legacy" anda
+  // también en celulares con el navegador un poco viejo.
+  'pdf.worker.min.mjs': join(dirname(require.resolve('pdfjs-dist/package.json')), 'legacy/build/pdf.worker.min.mjs'),
 }
 function lectorOcr() {
   return {
@@ -79,7 +82,7 @@ export default defineConfig({
       // última copia de los datos la guarda la app (src/sinConexion.js).
       workbox: {
         // El lector de tickets no se baja con la app: solo si lo usás.
-        globIgnores: ['ocr/**'],
+        globIgnores: ['ocr/**', 'assets/pdf.min-*.js'],
         navigateFallbackDenylist: [/\/api\//, /^\/\.netlify\//, /^\/privacidad\.html/, /^\/terminos\.html/],
         // Avisos push con la app cerrada (public/push-sw.js).
         importScripts: ['push-sw.js'],
@@ -90,7 +93,9 @@ export default defineConfig({
           // El lector de tickets: la primera vez que se usa queda guardado,
           // así después escanea sin internet.
           {
-            urlPattern: ({ url }) => url.origin === self.location.origin && url.pathname.startsWith('/ocr/'),
+            urlPattern: ({ url }) =>
+              url.origin === self.location.origin &&
+              (url.pathname.startsWith('/ocr/') || url.pathname.startsWith('/assets/pdf.min-')),
             handler: 'CacheFirst',
             options: { cacheName: 'lector-tickets', cacheableResponse: { statuses: [200] } },
           },

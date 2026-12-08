@@ -189,3 +189,170 @@ export function montoParaFormulario(n) {
   if (!(n > 0)) return "";
   return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(".", ",");
 }
+
+// --- Captura de la Actividad de Mercado Pago ---
+// Cada fila de la lista queda, leída, más o menos así:
+//   "Supermercado Coto - $ 12.345"   (gasto: lleva el menos)
+//   "Pago con QR 14:32"
+//   "Juan Pérez $ 5.000"             (ingreso: sin el menos, no se toma)
+// con títulos de día en el medio: "Hoy", "Ayer", "Viernes 5 de diciembre".
+
+const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+function fechaIso(d) {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+// Un título de día → "AAAA-MM-DD", o "" si la línea no es un título.
+function tituloDeDia(linea, hoy) {
+  const l = linea.toLowerCase().replace(/[^\p{L}\d/ ]/gu, " ").replace(/\s+/g, " ").trim();
+  if (l === "hoy") return fechaIso(hoy);
+  if (l === "ayer") return fechaIso(new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - 1));
+  const m = l.match(/^(?:\p{L}+ )?(\d{1,2}) de (\p{L}+)(?: de (\d{4}))?$/u);
+  if (!m) return "";
+  // "setiembre" también se usa.
+  const mes = MESES.findIndex((x) => x === m[2] || (x === "septiembre" && m[2] === "setiembre"));
+  if (mes < 0) return "";
+  let anio = m[3] ? Number(m[3]) : hoy.getFullYear();
+  // Sin año y en un mes que todavía no llegó: es del año pasado.
+  if (!m[3] && (mes > hoy.getMonth() || (mes === hoy.getMonth() && Number(m[1]) > hoy.getDate()))) anio--;
+  const f = new Date(anio, mes, Number(m[1]));
+  return f.getMonth() === mes ? fechaIso(f) : "";
+}
+
+// "- $ 12.345", "-$12.345,50", "– $ 1.23450" (los centavos van chiquitos
+// arriba y a veces se pegan). Devuelve { monto, resto } o null.
+const MONTO_MP = /([-–—−]?)\s*\$\s*(\d{1,3}(?:[.,]\d{3})*(?:\.\d{5})?|\d+)(?:(?:[,.]|\s)(\d{2}))?(?!\d)/;
+
+function montoMP(linea) {
+  const m = linea.match(MONTO_MP);
+  if (!m) return null;
+  let entero = m[2];
+  let centavos = m[3] || "";
+  // "1.23450": el último grupo tiene 5 cifras → 3 de miles y 2 de centavos.
+  const ultimo = entero.split(/[.,]/).pop();
+  if (!centavos && entero.includes(".") && ultimo.length === 5) {
+    centavos = ultimo.slice(3);
+    entero = entero.slice(0, -2);
+  }
+  const monto = Number(entero.replace(/[.,]/g, "")) + (centavos ? Number(centavos) / 100 : 0);
+  if (!(monto > 0)) return null;
+  return { monto, gasto: !!m[1], resto: (linea.slice(0, m.index) + " " + linea.slice(m.index + m[0].length)).trim() };
+}
+
+// Lo que no es el nombre: el tipo de operación que va abajo del nombre.
+const TIPO_OPERACION =
+  /^(pago( con| en|aste)?|transferencia|compra|d[eé]bito|cobro|qr|con dinero|tarjeta|dinero (en cuenta|disponible)|rendimientos|recarga|retiro|ingreso|devoluci[oó]n)\b/i;
+
+function limpiarNombre(s) {
+  return s
+    .replace(/\b([01]?\d|2[0-3]):[0-5]\d\b/g, " ")
+    .replace(/^[^\p{L}\d]+/u, "")
+    .replace(/[^\p{L}\d&.'\s-]/gu, " ")
+    .replace(/\s+/g, " ")
+    .replace(/[\s.-]+$/, "")
+    .trim()
+    .slice(0, 40);
+}
+
+// Texto leído de la captura → gastos [{ fecha, hora, monto, descripcion }].
+export function leerActividadMP(texto, hoy = new Date()) {
+  const lineas = String(texto || "")
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const gastos = [];
+  let fecha = "";
+  for (let i = 0; i < lineas.length; i++) {
+    const titulo = tituloDeDia(lineas[i], hoy);
+    if (titulo) {
+      fecha = titulo;
+      continue;
+    }
+    const m = montoMP(lineas[i]);
+    if (!m) continue;
+    // Arriba de la lista: "Dinero disponible $ …", "Ingresaste $ …".
+    if (/disponible|saldo|total|ingres|rend/i.test(m.resto)) continue;
+    if (!m.gasto) continue;
+    let nombre = limpiarNombre(m.resto);
+    const abajo = lineas[i + 1] || "";
+    // El nombre puede quedar solo en la línea de arriba.
+    if (nombre.replace(/[^\p{L}]/gu, "").length < 3 && i > 0 && !montoMP(lineas[i - 1]) && !tituloDeDia(lineas[i - 1], hoy)) {
+      nombre = limpiarNombre(lineas[i - 1]);
+    }
+    if (TIPO_OPERACION.test(nombre)) nombre = "";
+    const hora = (abajo.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/) || []).slice(1);
+    gastos.push({
+      fecha: fecha || fechaIso(hoy),
+      hora: hora.length ? `${pad(Number(hora[0]))}:${hora[1]}` : "",
+      monto: Math.round(m.monto * 100) / 100,
+      descripcion: nombre ? tituloLindo(nombre) : "Mercado Pago",
+    });
+  }
+  return gastos;
+}
+
+// --- PDF del resumen de cuenta de Mercado Pago ---
+// Llega como renglones con su altura en la página ({ texto, y, alto }): la
+// descripción larga se parte en dos renglones, uno arriba y otro abajo del
+// de la fecha, pegados a él. Cada fila:
+//   "04-11-2026  Pago Electrónica FLA  187717769318  $ -199.499,05  $ 50.501,75"
+// El primer importe es el movimiento (negativo = salió plata) y el segundo,
+// el saldo.
+
+const FILA_RESUMEN = /^(\d{2})-(\d{2})-(\d{4})\b/;
+// Un importe: "-199.499,05" (el "$" a veces queda en otro pedazo).
+const IMPORTE_RESUMEN = /(-?)\s*(\d{1,3}(?:\.\d{3})*,\d{2})(?!\d)/g;
+// Plata que se mueve dentro de Mercado Pago (reservas, fondos): no es un gasto.
+const NO_ES_GASTO_MP = /dinero reservado|reserva|ahorro plus|fondo com[uú]n|inversi[oó]n|rescate/i;
+
+export function esResumenMP(texto) {
+  return /resumen de cuenta/i.test(texto) && /mercado\s*(pago|libre)/i.test(texto);
+}
+
+function limpiarDescripcionMP(s) {
+  const limpio = s
+    .replace(/\b\d{9,}\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(pago(\s+(con\s+qr|en\s+tienda\s+f[ií]sica|de\s+transporte|en))?|transferencia\s+enviada(\s+a)?|d[eé]bito\s+autom[aá]tico(\s+de)?)\s+/i, "")
+    .replace(/,/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 50);
+  return limpio ? tituloLindo(limpio) : "";
+}
+
+export function leerResumenMP(renglones) {
+  const gastos = [];
+  let moneda = "ARS";
+  const esFila = (r) => FILA_RESUMEN.test(r.texto.trim());
+  for (let i = 0; i < renglones.length; i++) {
+    const r = renglones[i];
+    const t = r.texto.trim();
+    if (/resumen de cuenta en d[oó]lares/i.test(t)) moneda = "USD";
+    else if (/resumen de cuenta en pesos/i.test(t)) moneda = "ARS";
+    const f = t.match(FILA_RESUMEN);
+    if (!f) continue;
+    // La fila con los renglones pegados arriba y abajo: ahí puede haber
+    // quedado parte de la descripción, o el importe un poco más abajo.
+    const cerca = (o) =>
+      o && !esFila(o) && Math.abs(o.y - r.y) <= (r.alto || 1) * 1.6 && !/fecha|descripci|operaci|saldo (inicial|final)/i.test(o.texto);
+    const bloque = [cerca(renglones[i - 1]) ? renglones[i - 1].texto : "", t.slice(f[0].length), cerca(renglones[i + 1]) ? renglones[i + 1].texto : ""].join("  ");
+    // El primero es el movimiento (negativo = salió plata); el segundo, el saldo.
+    const importes = [...bloque.matchAll(IMPORTE_RESUMEN)];
+    if (!importes.length || importes[0][1] !== "-") continue;
+    const monto = Number(importes[0][2].replace(/\./g, "").replace(",", "."));
+    if (!(monto > 0)) continue;
+    const descripcion = bloque.replace(IMPORTE_RESUMEN, " ").replace(/US\$|\$/g, " ");
+    if (NO_ES_GASTO_MP.test(descripcion)) continue;
+    gastos.push({
+      fecha: `${f[3]}-${f[2]}-${f[1]}`,
+      hora: "",
+      monto,
+      descripcion: limpiarDescripcionMP(descripcion) || "Mercado Pago",
+      moneda: /US\$/.test(bloque) ? "USD" : moneda,
+    });
+  }
+  return gastos;
+}

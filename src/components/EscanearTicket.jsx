@@ -2,12 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { playClick, playError, playSuccess } from "../sounds";
 import MensajeError from "./MensajeError";
 
-// «Escanear ticket» dentro de Nuevo gasto: sacás la foto (o elegís una) y se
-// precargan monto, fecha y comercio. La foto no sale del celu. El lector
-// (src/lectorTexto.js) se carga recién al tocar el botón, así la app no
-// pesa más para nadie que no lo use.
-export default function EscanearTicket({ onLeido }) {
+// Arriba de Nuevo gasto, dos botones:
+// · «Escanear ticket»: foto, imagen o PDF de un ticket o factura → se
+//   precargan monto, fecha y comercio.
+// · «Mercado Pago»: captura de la Actividad o PDF del resumen de cuenta →
+//   cada gasto va a «A revisar» (onMovimientos), sin cargarse todavía.
+// Todo se lee en el celu, nada sale de ahí. Los lectores
+// (src/lectorTexto.js) se cargan recién al tocar un botón, así la app no
+// pesa más para nadie que no los use.
+export default function EscanearTicket({ onLeido, onMovimientos }) {
   const inputRef = useRef(null);
+  const modo = useRef("ticket");
   const turno = useRef(0);
   // estado: "listo" | "leyendo" | "error" | "vacio" | "hecho"
   const [estado, setEstado] = useState("listo");
@@ -22,8 +27,9 @@ export default function EscanearTicket({ onLeido }) {
     [],
   );
 
-  function elegirFoto() {
+  function elegir(cual) {
     playClick();
+    modo.current = cual;
     inputRef.current?.click();
   }
 
@@ -35,14 +41,30 @@ export default function EscanearTicket({ onLeido }) {
     setEstado("leyendo");
     setProgreso({ etapa: "preparando", pct: 0 });
     try {
-      const { escanearTicket } = await import("../lectorTexto");
-      const r = await escanearTicket(archivo, {
+      const { leerArchivo } = await import("../lectorTexto");
+      const r = await leerArchivo(archivo, {
+        comoActividad: modo.current === "mp",
         onProgreso: (p) => mio === turno.current && setProgreso(p),
       });
       if (mio !== turno.current) return;
+
+      if (r.clase === "movimientos") {
+        if (!r.gastos.length) {
+          playError();
+          setMensaje("No encontré gastos ahí. Fijate que se vean los montos con el «−» y probá de nuevo.");
+          setEstado("vacio");
+          return;
+        }
+        playSuccess();
+        // El que llama cierra el formulario y avisa cuántos sumó.
+        onMovimientos(r.gastos);
+        return;
+      }
+
       const encontrados = [r.monto && "monto", r.fecha && "fecha", r.comercio && "comercio"].filter(Boolean);
       if (!r.monto) {
         playError();
+        setMensaje("No encontré el total. Probá con más luz y el ticket derecho, o completalo a mano.");
         setEstado("vacio");
         if (encontrados.length) onLeido(r);
         return;
@@ -54,7 +76,7 @@ export default function EscanearTicket({ onLeido }) {
     } catch (err) {
       if (mio !== turno.current) return;
       playError();
-      setMensaje(err.message || "No pude leer la foto. Probá de nuevo.");
+      setMensaje(err.message || "No pude leer el archivo. Probá de nuevo.");
       setEstado("error");
     }
   }
@@ -70,19 +92,29 @@ export default function EscanearTicket({ onLeido }) {
 
   return (
     <div className="escanear">
-      <input
-        ref={inputRef}
-        type="file"
-        accept="image/*"
-        hidden
-        onChange={leer}
-      />
+      <input ref={inputRef} type="file" accept="image/*,application/pdf" hidden onChange={leer} />
 
       {!leyendo && (
-        <button type="button" className="btn btn-secondary btn-escanear" onClick={elegirFoto}>
-          <i className="ph ph-scan" aria-hidden="true" />
-          {estado === "listo" ? "Escanear ticket" : "Escanear otra foto"}
-        </button>
+        <div className="escanear-botones">
+          <button
+            type="button"
+            className="btn btn-secondary btn-escanear"
+            onClick={() => elegir("ticket")}
+            aria-label="Escanear ticket o factura"
+          >
+            <i className="ph ph-scan" aria-hidden="true" />
+            Ticket
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-escanear"
+            onClick={() => elegir("mp")}
+            aria-label="Subir captura o resumen de Mercado Pago"
+          >
+            <i className="ph ph-list-magnifying-glass" aria-hidden="true" />
+            Mercado Pago
+          </button>
+        </div>
       )}
 
       <div role="status" aria-live="polite" className="escanear-estado">
@@ -91,7 +123,7 @@ export default function EscanearTicket({ onLeido }) {
             <div className="escanear-progreso-cabeza">
               <span>
                 {progreso.etapa === "leyendo"
-                  ? `Leyendo el ticket… ${progreso.pct}%`
+                  ? `Leyendo… ${progreso.pct}%`
                   : "Preparando el lector… (la primera vez tarda un poco)"}
               </span>
               <button type="button" className="btn btn-texto" onClick={cancelar}>
@@ -112,11 +144,7 @@ export default function EscanearTicket({ onLeido }) {
             {mensaje}
           </p>
         )}
-        {estado === "vacio" && (
-          <p className="escanear-vacio">
-            No encontré el total. Probá con más luz y el ticket derecho, o completalo a mano.
-          </p>
-        )}
+        {estado === "vacio" && <p className="escanear-vacio">{mensaje}</p>}
       </div>
 
       {estado === "error" && <MensajeError>{mensaje}</MensajeError>}

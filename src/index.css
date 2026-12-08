@@ -5397,10 +5397,16 @@ color: var(--error);
   user-select: all;
 }
 
-/* Escanear ticket (Nuevo gasto). */
+/* Escanear ticket y Mercado Pago (Nuevo gasto). */
 .escanear {
 display: flex;
 flex-direction: column;
+gap: var(--space-2);
+}
+
+.escanear-botones {
+display: grid;
+grid-template-columns: 1fr 1fr;
 gap: var(--space-2);
 }
 
@@ -5411,6 +5417,7 @@ justify-content: center;
 gap: var(--space-2);
 min-height: var(--tap);
 width: 100%;
+white-space: nowrap;
 }
 
 .btn-escanear i {

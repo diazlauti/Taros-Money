@@ -1,5 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import { confirmarTodosLosDeMails } from "../api";
+import { quitarCapturaMP } from "../capturasMP";
+import { agregarMovimiento } from "../sinConexion";
 import { useAvisos } from "../avisos";
 import { useConfirmar } from "../confirmar";
 import { playError, playSuccess } from "../sounds";
@@ -143,7 +145,20 @@ export default function MovimientosTab({
     setConfirmando(true);
     setErrorConfirmar("");
     try {
-      const { confirmados, sinMonto: faltan = 0, sinCuenta = 0 } = await confirmarTodosLosDeMails();
+      // Los de Mercado Pago esperan en este dispositivo: pasan a la fila de
+      // subida (se ven al instante y se suben de fondo). Los de mails los
+      // confirma la planilla de una.
+      let deCapturas = 0;
+      for (const t of combinados.filter((x) => x.idCaptura)) {
+        const { fecha, hora, monto, descripcion, categoria, cuenta } = t;
+        await agregarMovimiento("gasto", { fecha, hora, monto, descripcion, categoria, cuenta }, { deFondo: true });
+        quitarCapturaMP(t.idCaptura);
+        deCapturas++;
+      }
+      const hayDeMails = combinados.some((x) => x.aRevisar && !x.idCaptura);
+      const deMails = hayDeMails ? await confirmarTodosLosDeMails() : { confirmados: 0 };
+      const { sinMonto: faltan = 0, sinCuenta = 0 } = deMails;
+      const confirmados = (deMails.confirmados || 0) + deCapturas;
       playSuccess();
       avisar(
         (confirmados === 1 ? "1 movimiento confirmado" : `${confirmados} movimientos confirmados`) +
@@ -180,7 +195,7 @@ export default function MovimientosTab({
         aria-busy={t.guardando || undefined}
         data-tour={esPrimera ? "primer-movimiento" : undefined}
         onClick={() => setEditando(t)}
-        aria-label={`${t.aRevisar ? "Revisar" : "Editar"} ${esIngreso ? "ingreso" : "gasto"}${t.aRevisar ? (t.origenMail === "WhatsApp" ? " mandado por WhatsApp" : " detectado en tus mails") : ""}: ${t.descripcion || "sin descripción"}, ${categoria}, ${esIngreso ? "más" : "menos"} ${monto}, ${fmtFecha(t.fecha)}${hora ? ` a las ${hora}` : ""}${t.pendiente ? ", sin subir" : t.guardando ? ", guardando" : ""}`}
+        aria-label={`${t.aRevisar ? "Revisar" : "Editar"} ${esIngreso ? "ingreso" : "gasto"}${t.aRevisar ? (t.origenMail === "WhatsApp" ? " mandado por WhatsApp" : t.idCaptura ? " leído de Mercado Pago" : " detectado en tus mails") : ""}: ${t.descripcion || "sin descripción"}, ${categoria}, ${esIngreso ? "más" : "menos"} ${monto}, ${fmtFecha(t.fecha)}${hora ? ` a las ${hora}` : ""}${t.pendiente ? ", sin subir" : t.guardando ? ", guardando" : ""}`}
       >
         <span className="mov-icono" style={{ "--mov-color": colorDeCategoria(categoria) }} aria-hidden="true">
           <i className={iconoPorCategoria(t.categoria)} />
@@ -193,7 +208,7 @@ export default function MovimientosTab({
           </span>
           {t.aRevisar && (
             <span className="tag tag-revisar">
-              <i className="ph ph-envelope-simple" aria-hidden="true" />
+              <i className={t.idCaptura ? "ph ph-list-magnifying-glass" : "ph ph-envelope-simple"} aria-hidden="true" />
               {t.sinConfirmar ? "Sin confirmar" : "A revisar"}
             </span>
           )}
