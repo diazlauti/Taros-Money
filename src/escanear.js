@@ -280,6 +280,8 @@ export function leerActividadMP(texto, hoy = new Date()) {
     if (nombre.replace(/[^\p{L}]/gu, "").length < 3 && i > 0 && !montoMP(lineas[i - 1]) && !tituloDeDia(lineas[i - 1], hoy)) {
       nombre = limpiarNombre(lineas[i - 1]);
     }
+    // Pago del resumen de una tarjeta: no es un gasto (ver PAGO_DE_TARJETA).
+    if (PAGO_DE_TARJETA.test(nombre) || /tarjeta de cr[eé]dito|resumen/i.test(abajo)) continue;
     if (TIPO_OPERACION.test(nombre)) nombre = "";
     const hora = (abajo.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/) || []).slice(1);
     gastos.push({
@@ -305,6 +307,11 @@ const FILA_RESUMEN = /^(\d{2})-(\d{2})-(\d{4})\b/;
 const IMPORTE_RESUMEN = /(-?)\s*(\d{1,3}(?:\.\d{3})*,\d{2})(?!\d)/g;
 // Plata que se mueve dentro de Mercado Pago (reservas, fondos): no es un gasto.
 const NO_ES_GASTO_MP = /dinero reservado|reserva|ahorro plus|fondo com[uú]n|inversi[oó]n|rescate/i;
+// Pagar el resumen de una tarjeta desde Mercado Pago (incluida la tarjeta de
+// Mercado Pago) tampoco: los gastos son las compras que hiciste con la
+// tarjeta, y se anotan aparte. Contarlo sería anotarlos dos veces.
+export const PAGO_DE_TARJETA =
+  /tarjeta|\bvisa\b|master\s*card|\bmaster\b|american\s*express|\bamex\b|\bcabal\b|naranja|resumen de cuenta|^\W*pago\s+(de\s+)?mercado\s*pago\W*$/i;
 
 export function esResumenMP(texto) {
   return /resumen de cuenta/i.test(texto) && /mercado\s*(pago|libre)/i.test(texto);
@@ -345,7 +352,7 @@ export function leerResumenMP(renglones) {
     const monto = Number(importes[0][2].replace(/\./g, "").replace(",", "."));
     if (!(monto > 0)) continue;
     const descripcion = bloque.replace(IMPORTE_RESUMEN, " ").replace(/US\$|\$/g, " ");
-    if (NO_ES_GASTO_MP.test(descripcion)) continue;
+    if (NO_ES_GASTO_MP.test(descripcion) || PAGO_DE_TARJETA.test(descripcion.replace(/\b\d{9,}\b/g, " ").replace(/\s+/g, " ").trim())) continue;
     gastos.push({
       fecha: `${f[3]}-${f[2]}-${f[1]}`,
       hora: "",
