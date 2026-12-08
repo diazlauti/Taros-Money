@@ -35,6 +35,7 @@ import { ahoraArgentina, diasMailsGuardados, guardarDiasMails, ultimaRevisionMai
 import { avisarServiciosUrgentes } from "./recordatorios";
 import { serviciosConEstado } from "./servicios";
 import { useSeccion } from "./hooks";
+import { agregarCapturasMP, useCapturasMP } from "./capturasMP";
 import {
   aplicarCola,
   aplicarColaACuentas,
@@ -147,7 +148,14 @@ export default function PanelPrincipal({ tema, onCambiarTema, onCerrarSesion }) 
     () => aplicarColaACuentas(cuentasPlanilla.data, cola, cuentasPlanilla.pedidoEn),
     [cuentasPlanilla.data, cuentasPlanilla.pedidoEn, cola],
   );
-  const gastos = { ...gastosPlanilla, data: gastosVista };
+  // Lo leído de una captura o resumen de Mercado Pago espera en «A revisar»
+  // (guardado en este dispositivo hasta que lo confirmás).
+  const capturasMP = useCapturasMP();
+  const gastosConCapturas = useMemo(
+    () => (gastosVista && capturasMP.length ? [...capturasMP, ...gastosVista] : gastosVista),
+    [gastosVista, capturasMP],
+  );
+  const gastos = { ...gastosPlanilla, data: gastosConCapturas };
   const ingresos = { ...ingresosPlanilla, data: ingresosVista };
   const cuentas = { ...cuentasPlanilla, data: cuentasVista };
 
@@ -393,6 +401,19 @@ export default function PanelPrincipal({ tema, onCambiarTema, onCerrarSesion }) 
   );
   const cantidadARevisar = pendientesMails.length;
   const cargandoPendientes = gastos.cargando || gastos.actualizando || ingresos.cargando || ingresos.actualizando;
+  // Gastos leídos de Mercado Pago → «A revisar», salteando los ya anotados.
+  function sumarDeMercadoPago(leidos) {
+    const { agregados, repetidos } = agregarCapturasMP(leidos, { gastos: gastosVista || [], cuentas: cuentas.data || [] });
+    setDialogOpen(false);
+    const ya = repetidos ? ` (${repetidos} ya ${repetidos === 1 ? "estaba anotado" : "estaban anotados"})` : "";
+    if (!agregados) {
+      avisar(`Esos gastos ya estaban anotados${repetidos > 1 ? ` (los ${repetidos})` : ""}.`);
+      return;
+    }
+    avisar(`${agregados === 1 ? "Encontré 1 gasto" : `Encontré ${agregados} gastos`} para revisar${ya}.`);
+    verPendientesEnMovimientos();
+  }
+
   function verPendientesEnMovimientos() {
     setFiltroMovimientos("revisar");
     setActiveTab("movimientos");
@@ -915,6 +936,7 @@ export default function PanelPrincipal({ tema, onCambiarTema, onCerrarSesion }) 
           inicial={inicialNuevo}
           monedaPorCuenta={monedaPorCuenta}
           onClose={() => setDialogOpen(false)}
+          onMovimientos={sumarDeMercadoPago}
           onGuardado={subirPendientes}
           onCuentaCreada={cuentas.recargar}
         />

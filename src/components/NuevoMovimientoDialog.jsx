@@ -3,6 +3,7 @@ import { nuevoIdMovimiento } from "../api";
 import { agregarMovimiento } from "../sinConexion";
 import { useAvisos } from "../avisos";
 import { movimientosFrecuentes } from "../cargaRapida";
+import { montoParaFormulario } from "../escanear";
 import { fmtMoney, parseMonto } from "../format";
 import { useValidacion } from "../hooks";
 import { validarMovimiento } from "../validaciones";
@@ -11,6 +12,7 @@ import { avisarAccionTour } from "../tour";
 import Campo from "./Campo";
 import CategoriaChips from "./CategoriaChips";
 import Dialog from "./Dialog";
+import EscanearTicket from "./EscanearTicket";
 import Explicacion from "./Explicacion";
 import { Cargando, ErrorEstado, Skeleton } from "./Estado";
 import PrimeraCuenta from "./PrimeraCuenta";
@@ -43,6 +45,7 @@ export default function NuevoMovimientoDialog({
   onClose,
   onGuardado,
   onCuentaCreada,
+  onMovimientos,
 }) {
   const { avisar } = useAvisos();
   // La cuenta recién creada desde acá se usa ya, sin esperar la recarga.
@@ -115,6 +118,25 @@ export default function NuevoMovimientoDialog({
       descripcion: fr.descripcion,
       categoria: fr.categoria,
       cuenta: existeCuenta ? fr.cuenta : f.cuenta,
+    }));
+  }
+
+  // Lo leído de un ticket pisa solo lo que se encontró. Si ya cargaste
+  // antes algo en ese comercio, se usa la misma categoría.
+  function usarTicket(r) {
+    const nombre = (r.comercio || "").toLowerCase();
+    const anterior = nombre
+      ? (gastos || [])
+          .filter((g) => g.categoria && String(g.descripcion || "").trim().toLowerCase() === nombre)
+          .sort((a, b) => `${b.fecha} ${b.hora}`.localeCompare(`${a.fecha} ${a.hora}`))[0]
+      : null;
+    setForm((f) => ({
+      ...f,
+      monto: r.monto ? montoParaFormulario(r.monto) : f.monto,
+      descripcion: r.comercio || f.descripcion,
+      fecha: r.fecha || f.fecha,
+      hora: r.fecha && r.hora ? r.hora : f.hora,
+      categoria: anterior?.categoria || f.categoria,
     }));
   }
 
@@ -200,6 +222,8 @@ export default function NuevoMovimientoDialog({
             Ingreso
           </label>
         </div>
+
+        {tipo === "gasto" && <EscanearTicket onLeido={usarTicket} onMovimientos={onMovimientos} />}
 
         {frecuentes.length > 0 && (
           <fieldset className="field">

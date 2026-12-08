@@ -3,6 +3,13 @@
 // se reutilizan ids: con eso se sabe cuáles ya leyó cada uno).
 export const NOVEDADES = [
   {
+    id: "2026-12-08-escanear",
+    fecha: "2026-12-08",
+    icono: "ph ph-scan",
+    titulo: "Escaneá tickets y Mercado Pago",
+    texto: "En Nuevo gasto: «Ticket» lee una foto o PDF y completa monto, fecha y comercio. «Mercado Pago» lee una captura de tu actividad o el PDF del resumen y deja los gastos para revisar. Todo en tu celu.",
+  },
+  {
     id: "2026-11-25-para-pagar-subs",
     fecha: "2026-11-25",
     icono: "ph ph-repeat",

@@ -47,8 +47,8 @@ export function armarPendientes({ cantidadARevisar = 0, servicios = [], suscripc
       icono: "ph ph-envelope-simple",
       titulo:
         cantidadARevisar === 1
-          ? "Encontré 1 movimiento en tus mails para revisar"
-          : `Encontré ${cantidadARevisar} movimientos en tus mails para revisar`,
+          ? "Tenés 1 movimiento para revisar"
+          : `Tenés ${cantidadARevisar} movimientos para revisar`,
       texto: "Confirmalos o corregilos en Movimientos.",
       accion: { texto: "Revisar", tab: "movimientos", filtro: "revisar" },
     });
