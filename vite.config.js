@@ -1,6 +1,43 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+
+// Lector de tickets (src/lectorTexto.js): tesseract.js necesita su worker y
+// su motor (wasm) como archivos sueltos. Se sirven desde /ocr/ (de la propia
+// app, no de otra página) copiándolos de node_modules, así quedan siempre en
+// la misma versión que la librería. El español (spa.traineddata.gz) está en
+// public/ocr/. Nada de esto entra en la app de entrada: baja la primera vez
+// que alguien toca «Escanear ticket».
+const require = createRequire(import.meta.url)
+const ARCHIVOS_OCR = {
+  'worker.min.js': join(dirname(require.resolve('tesseract.js/package.json')), 'dist/worker.min.js'),
+  ...Object.fromEntries(
+    ['tesseract-core-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js', 'tesseract-core-relaxedsimd-lstm.wasm.js'].map(
+      (f) => [f, join(dirname(require.resolve('tesseract.js-core/package.json')), f)],
+    ),
+  ),
+}
+function lectorOcr() {
+  return {
+    name: 'lector-ocr',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const archivo = ARCHIVOS_OCR[(req.url || '').replace(/^\/ocr\//, '').split('?')[0]]
+        if (!req.url?.startsWith('/ocr/') || !archivo) return next()
+        res.setHeader('Content-Type', 'text/javascript')
+        res.end(readFileSync(archivo))
+      })
+    },
+    generateBundle() {
+      for (const [nombre, archivo] of Object.entries(ARCHIVOS_OCR)) {
+        this.emitFile({ type: 'asset', fileName: `ocr/${nombre}`, source: readFileSync(archivo) })
+      }
+    },
+  }
+}
 
 // Número de versión: 1.DÍA.MES.HORA.MINUTOS, con la hora de Argentina del
 // momento en que se publica (ej. 1.27.10.3.16 = 27/10 a las 3:16). Sale solo
@@ -30,6 +67,7 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    lectorOcr(),
     VitePWA({
       // "prompt": la versión nueva queda esperando y la app muestra «Hay una
       // versión nueva · Actualizar» (src/actualizacion.js). Así no cambia de
@@ -40,6 +78,8 @@ export default defineConfig({
       // app (HTML/JS/CSS/íconos), así abre instantáneo y sin internet. La
       // última copia de los datos la guarda la app (src/sinConexion.js).
       workbox: {
+        // El lector de tickets no se baja con la app: solo si lo usás.
+        globIgnores: ['ocr/**'],
         navigateFallbackDenylist: [/\/api\//, /^\/\.netlify\//, /^\/privacidad\.html/, /^\/terminos\.html/],
         // Avisos push con la app cerrada (public/push-sw.js).
         importScripts: ['push-sw.js'],
@@ -47,6 +87,13 @@ export default defineConfig({
         // afuera: se guardan la primera vez, así sin internet no desaparecen.
         // Los datos no van acá: los guarda la app (src/sinConexion.js).
         runtimeCaching: [
+          // El lector de tickets: la primera vez que se usa queda guardado,
+          // así después escanea sin internet.
+          {
+            urlPattern: ({ url }) => url.origin === self.location.origin && url.pathname.startsWith('/ocr/'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'lector-tickets', cacheableResponse: { statuses: [200] } },
+          },
           {
             urlPattern: ({ url }) => url.origin === 'https://fonts.googleapis.com',
             handler: 'StaleWhileRevalidate',

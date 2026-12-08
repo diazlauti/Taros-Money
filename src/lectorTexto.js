@@ -35,6 +35,9 @@ function obtenerLector() {
           workerPath: `${OCR}/worker.min.js`,
           corePath: OCR,
           langPath: OCR,
+          // Worker desde /ocr/ y no desde un blob: la CSP solo deja
+          // workers de la propia app.
+          workerBlobURL: false,
           logger: (m) => avisarProgreso?.(m),
         }),
       )
