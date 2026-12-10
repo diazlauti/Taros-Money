@@ -3,6 +3,13 @@
 // se reutilizan ids: con eso se sabe cuáles ya leyó cada uno).
 export const NOVEDADES = [
   {
+    id: "2026-12-10-elegir-varios",
+    fecha: "2026-12-10",
+    icono: "ph ph-check-square-offset",
+    titulo: "Elegí varios para revisar",
+    texto: "En «A revisar», tocá «Elegir varios», marcá los que quieras y descartalos o confirmalos juntos. Lo de Mercado Pago se puede deshacer.",
+  },
+  {
     id: "2026-12-10-reporte-mp",
     fecha: "2026-12-10",
     icono: "ph ph-file-csv",
