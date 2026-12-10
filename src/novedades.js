@@ -3,6 +3,13 @@
 // se reutilizan ids: con eso se sabe cuáles ya leyó cada uno).
 export const NOVEDADES = [
   {
+    id: "2026-12-10-reporte-mp",
+    fecha: "2026-12-10",
+    icono: "ph ph-file-csv",
+    titulo: "El reporte de Mercado Pago de la compu",
+    texto: "«Mercado Pago» ahora lee también el reporte que bajás desde la compu, en CSV, Excel o PDF. Los gastos quedan para revisar y las devoluciones no se cuentan.",
+  },
+  {
     id: "2026-12-08-escanear",
     fecha: "2026-12-08",
     icono: "ph ph-scan",

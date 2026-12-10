@@ -4,7 +4,17 @@
 // escanea (unos 5 MB); después quedan guardados y funciona sin internet.
 // Si la foto trae el QR de una factura electrónica, lo lee con lo que ya
 // trae el navegador (Android) y esos datos ganan, porque son exactos.
-import { esResumenMP, leerActividadMP, leerQrFactura, leerResumenMP, leerTicket } from "./escanear";
+import {
+  esResumenMP,
+  filasDePdfMP,
+  filasDeTablaMP,
+  leerActividadMP,
+  leerQrFactura,
+  leerReporteMP,
+  leerResumenMP,
+  leerTicket,
+} from "./escanear";
+import { esCsv, esPlanilla, leerCsv, leerXlsx } from "./planillas";
 
 const OCR = "/ocr";
 // Las capturas del celu son largas: se deja más lado para que no se achique la letra.
@@ -179,6 +189,8 @@ export async function leerTextoDePdf(archivo, { onProgreso } = {}) {
     throw new Error("No pude abrir ese PDF. Probá con otro.");
   }
   const renglones = [];
+  // Cada pedazo suelto con su lugar (para tablas, como el reporte de Mercado Pago).
+  const piezas = [];
   const paginas = Math.min(doc.numPages, MAX_PAGINAS);
   let desplazamiento = 0;
   try {
@@ -196,6 +208,7 @@ export async function leerTextoDePdf(archivo, { onProgreso } = {}) {
         let fila = filas.find((f) => Math.abs(f.y - y) <= 2);
         if (!fila) filas.push((fila = { y, alto: h, partes: [] }));
         fila.partes.push({ x, fin: x + (it.width || 0), str: it.str });
+        piezas.push({ x, y: desplazamiento + y, str: it.str });
       }
       filas.sort((a, b) => a.y - b.y);
       for (const f of filas) {
@@ -219,15 +232,27 @@ export async function leerTextoDePdf(archivo, { onProgreso } = {}) {
   }
   const texto = renglones.map((r) => r.texto).join("\n");
   if (!texto.trim()) throw new Error("Ese PDF no tiene texto adentro (es una foto escaneada). Sacale una captura y subí la imagen.");
-  return { texto, renglones };
+  return { texto, renglones, piezas };
+}
+
+const REPORTE_PDF = /TRANSACTION_DATE|TRANSACTION_TYPE/;
+
+// Reporte de Mercado Pago en CSV o Excel → gastos.
+async function leerPlanilla(archivo) {
+  const tabla = esCsv(archivo) ? leerCsv(await archivo.text()) : await leerXlsx(archivo);
+  const filas = filasDeTablaMP(tabla);
+  if (!filas.length) throw new Error("No reconozco esa planilla. Subí el reporte de Mercado Pago tal cual lo bajaste.");
+  return leerReporteMP(filas);
 }
 
 // Un archivo (foto, captura o PDF) → qué es y qué se leyó:
 //   { clase: "movimientos", gastos }   resumen o actividad de Mercado Pago
 //   { clase: "ticket", ...leerTicket } un ticket o una factura
 export async function leerArchivo(archivo, { comoActividad = false, onProgreso } = {}) {
+  if (esPlanilla(archivo)) return { clase: "movimientos", gastos: await leerPlanilla(archivo) };
   if (esPdf(archivo)) {
-    const { texto, renglones } = await leerTextoDePdf(archivo, { onProgreso });
+    const { texto, renglones, piezas } = await leerTextoDePdf(archivo, { onProgreso });
+    if (REPORTE_PDF.test(texto)) return { clase: "movimientos", gastos: leerReporteMP(filasDePdfMP(piezas)) };
     if (esResumenMP(texto)) return { clase: "movimientos", gastos: leerResumenMP(renglones) };
     if (comoActividad) return { clase: "movimientos", gastos: leerActividadMP(texto) };
     return { clase: "ticket", ...leerTicket(texto), moneda: "", deQr: false };

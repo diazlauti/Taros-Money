@@ -363,3 +363,161 @@ export function leerResumenMP(renglones) {
   }
   return gastos;
 }
+
+// --- Reporte de Mercado Pago bajado desde la compu ---
+// En mercadopago.com.ar › Reportes se baja un «settlement report» en CSV,
+// Excel o PDF. Las columnas vienen en inglés: TRANSACTION_DATE,
+// TRANSACTION_TYPE (SETTLEMENT, REFUND…), TRANSACTION_AMOUNT, FEE_AMOUNT,
+// REAL_AMOUNT (lo que se movió de verdad, con comisiones e impuestos),
+// BUSINESS_UNIT / SUB_UNIT (QR, Checkout Pro, Wallet…), PAYMENT_METHOD y
+// TRANSACTION_CURRENCY. No trae el nombre del comercio.
+// Negativo = salió plata (gasto). Positivo = entró (ingreso, rendimiento):
+// se saltea, como en el resumen. Un REFUND (devolución) se cancela con su
+// pago (misma fecha y el monto al revés) y ninguno de los dos se anota.
+
+const COLUMNAS_REPORTE = {
+  fecha: ["TRANSACTION_DATE", "DATE", "FECHA"],
+  tipo: ["TRANSACTION_TYPE", "RECORD_TYPE"],
+  monto: ["REAL_AMOUNT", "TRANSACTION_AMOUNT", "NET_AMOUNT"],
+  unidad: ["BUSINESS_UNIT"],
+  subUnidad: ["SUB_UNIT"],
+  descripcion: ["DESCRIPTION", "DESCRIPCION"],
+  moneda: ["TRANSACTION_CURRENCY", "CURRENCY"],
+};
+
+const normalizarColumna = (s) =>
+  String(s ?? "")
+    .trim()
+    .replace(/^﻿/, "")
+    .toUpperCase()
+    .replace(/\s+/g, "_");
+
+export function esReporteMP(encabezados) {
+  const cols = (encabezados || []).map(normalizarColumna);
+  return cols.includes("TRANSACTION_TYPE") && (cols.includes("REAL_AMOUNT") || cols.includes("TRANSACTION_AMOUNT"));
+}
+
+// "-15000.00", "-1.002,80", -1002.8 → número.
+export function numeroDeReporte(v) {
+  if (typeof v === "number") return v;
+  let s = String(v ?? "").replace(/[\s$]|US/g, "");
+  if (!s) return NaN;
+  const coma = s.lastIndexOf(",");
+  const punto = s.lastIndexOf(".");
+  if (coma > punto) s = s.replace(/\./g, "").replace(",", ".");
+  else if (punto > coma && coma >= 0) s = s.replace(/,/g, "");
+  return Number(s);
+}
+
+// Fecha del reporte → { fecha: "2026-12-09", hora: "16:01" }. Viene como
+// "2026-12-09T16:01:03.000-03:00" (ya en hora de Argentina) o, si Excel la
+// cambió, como número de serie de Excel o "09/12/2026 16:01".
+export function fechaDeReporte(v) {
+  if (typeof v === "number" && v > 20000) {
+    const d = new Date(Math.round((v - 25569) * 86400000));
+    const iso = d.toISOString();
+    return { fecha: iso.slice(0, 10), hora: iso.slice(11, 16) };
+  }
+  const s = String(v ?? "").trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (m) return { fecha: `${m[1]}-${m[2]}-${m[3]}`, hora: m[4] ? `${m[4]}:${m[5]}` : "" };
+  m = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (m) return { fecha: `${m[3]}-${pad(Number(m[2]))}-${pad(Number(m[1]))}`, hora: m[4] ? `${pad(Number(m[4]))}:${m[5]}` : "" };
+  return null;
+}
+
+function descripcionDeReporte(texto) {
+  const t = String(texto || "");
+  if (/\bqr\b|point|tienda/i.test(t)) return "Pago con QR";
+  if (/checkout|link de pago/i.test(t)) return "Compra online";
+  if (/wallet/i.test(t)) return "Pago en Mercado Pago";
+  return "Mercado Pago";
+}
+
+// Una tabla (CSV o Excel) → filas { fechaCruda, tipo, monto, detalle, moneda }.
+export function filasDeTablaMP(tabla) {
+  const i = (tabla || []).findIndex((f) => esReporteMP(f));
+  if (i < 0) return [];
+  const cols = tabla[i].map(normalizarColumna);
+  const col = (k) => COLUMNAS_REPORTE[k].map((n) => cols.indexOf(n)).find((x) => x >= 0) ?? -1;
+  const c = Object.fromEntries(Object.keys(COLUMNAS_REPORTE).map((k) => [k, col(k)]));
+  const valor = (fila, k) => (c[k] >= 0 ? fila[c[k]] : "");
+  return tabla.slice(i + 1).map((fila) => ({
+    fechaCruda: valor(fila, "fecha"),
+    tipo: String(valor(fila, "tipo") || "").trim().toUpperCase(),
+    monto: numeroDeReporte(valor(fila, "monto")),
+    detalle: [valor(fila, "unidad"), valor(fila, "subUnidad"), valor(fila, "descripcion")].filter(Boolean).join(" "),
+    moneda: String(valor(fila, "moneda") || "").trim().toUpperCase(),
+  }));
+}
+
+// El PDF del reporte: la tabla viene sin espacio, con las fechas partidas
+// en dos renglones ("2026-12-" arriba y "09T16:01:03.000-03:00" abajo) y la
+// última columna cortada. Cada fila termina en el renglón del tipo
+// (SETTLEMENT, REFUND…), que tiene a su derecha los tres importes.
+// piezas: [{ x, y, str }] con y creciendo hacia abajo (todas las páginas).
+export function filasDePdfMP(piezas) {
+  const lista = (piezas || []).filter((p) => p.str?.trim()).map((p) => ({ ...p, str: p.str.trim() }));
+  const esNumero = (s) => /^-?\d+(?:[.,]\d+)?$/.test(s);
+  const cercaY = (a, b) => Math.abs(a.y - b.y) <= 2;
+  const anclas = lista
+    .filter((p) => /^[A-Z][A-Z_]{3,}$/.test(p.str) && !/TRANSACTION|AMOUNT|DATE/.test(p.str))
+    .filter((p) => lista.some((q) => cercaY(p, q) && q.x > p.x && esNumero(q.str)))
+    .sort((a, b) => a.y - b.y);
+  const fechas = lista.filter((p) => /^\d{4}-\d{2}-/.test(p.str));
+  if (!anclas.length || !fechas.length) return [];
+  const xFecha = Math.min(...fechas.map((p) => p.x));
+  const filas = [];
+  let desde = -Infinity;
+  for (const a of anclas) {
+    const enFila = lista.filter((p) => p.y > desde + 2 && p.y <= a.y + 2).sort((p, q) => p.y - q.y || p.x - q.x);
+    desde = a.y;
+    const numeros = enFila.filter((p) => cercaY(p, a) && p.x > a.x && esNumero(p.str)).sort((p, q) => p.x - q.x);
+    if (!numeros.length) continue;
+    const real = numeros[2] || numeros[0];
+    const fechaCruda = enFila
+      .filter((p) => Math.abs(p.x - xFecha) < 3)
+      .map((p) => p.str)
+      .join("");
+    const detalle = enFila
+      .filter((p) => p.x > real.x && !esNumero(p.str))
+      .map((p) => p.str)
+      .join(" ");
+    filas.push({
+      fechaCruda,
+      tipo: a.str,
+      monto: numeroDeReporte(real.str),
+      detalle,
+      moneda: (detalle.match(/\b(ARS|USD)\b/) || [])[1] || "",
+    });
+  }
+  return filas;
+}
+
+// Filas del reporte → gastos para «A revisar».
+export function leerReporteMP(filas) {
+  const lista = (filas || []).filter((f) => Number.isFinite(f.monto) && f.monto !== 0 && fechaDeReporte(f.fechaCruda));
+  const fuera = new Set();
+  lista.forEach((f, i) => {
+    if (f.tipo !== "REFUND") return;
+    fuera.add(i);
+    const par = lista.findIndex(
+      (g, j) => !fuera.has(j) && g.tipo !== "REFUND" && g.fechaCruda === f.fechaCruda && Math.abs(g.monto + f.monto) < 0.005,
+    );
+    if (par >= 0) fuera.add(par);
+  });
+  const gastos = [];
+  lista.forEach((f, i) => {
+    if (fuera.has(i) || f.monto >= 0) return;
+    if (f.tipo && !/SETTLEMENT|PAYMENT|PAYOUT|WITHDRAWAL/.test(f.tipo)) return;
+    const { fecha, hora } = fechaDeReporte(f.fechaCruda);
+    gastos.push({
+      fecha,
+      hora,
+      monto: Math.round(-f.monto * 100) / 100,
+      descripcion: descripcionDeReporte(f.detalle),
+      moneda: f.moneda === "USD" ? "USD" : "ARS",
+    });
+  });
+  return gastos;
+}

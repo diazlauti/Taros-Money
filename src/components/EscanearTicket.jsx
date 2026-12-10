@@ -5,7 +5,8 @@ import MensajeError from "./MensajeError";
 // Arriba de Nuevo gasto, dos botones:
 // · «Escanear ticket»: foto, imagen o PDF de un ticket o factura → se
 //   precargan monto, fecha y comercio.
-// · «Mercado Pago»: captura de la Actividad o PDF del resumen de cuenta →
+// · «Mercado Pago»: captura de la Actividad, PDF del resumen de cuenta o
+//   reporte bajado desde la compu (CSV, Excel o PDF) →
 //   cada gasto va a «A revisar» (onMovimientos), sin cargarse todavía.
 // Todo se lee en el celu, nada sale de ahí. Los lectores
 // (src/lectorTexto.js) se cargan recién al tocar un botón, así la app no
@@ -92,7 +93,7 @@ export default function EscanearTicket({ onLeido, onMovimientos }) {
 
   return (
     <div className="escanear">
-      <input ref={inputRef} type="file" accept="image/*,application/pdf" hidden onChange={leer} />
+      <input ref={inputRef} type="file" accept="image/*,application/pdf,.csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={leer} />
 
       {!leyendo && (
         <div className="escanear-botones">
@@ -109,7 +110,7 @@ export default function EscanearTicket({ onLeido, onMovimientos }) {
             type="button"
             className="btn btn-secondary btn-escanear"
             onClick={() => elegir("mp")}
-            aria-label="Subir captura o resumen de Mercado Pago"
+            aria-label="Subir captura, resumen o reporte de Mercado Pago"
           >
             <i className="ph ph-list-magnifying-glass" aria-hidden="true" />
             Mercado Pago
