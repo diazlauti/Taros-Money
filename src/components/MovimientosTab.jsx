@@ -1,10 +1,10 @@
 import { useId, useMemo, useState } from "react";
-import { confirmarTodosLosDeMails } from "../api";
-import { quitarCapturaMP } from "../capturasMP";
-import { agregarMovimiento } from "../sinConexion";
+import { confirmarGastoDeMail, confirmarTodosLosDeMails, descartarGastoDeMail, nuevoIdMovimiento } from "../api";
+import { quitarCapturaMP, quitarCapturasMP, restaurarCapturasMP } from "../capturasMP";
+import { agregarMovimiento, borrarMovimiento, editarMovimiento } from "../sinConexion";
 import { useAvisos } from "../avisos";
 import { useConfirmar } from "../confirmar";
-import { playError, playSuccess } from "../sounds";
+import { playBorrar, playClick, playDeshacer, playError, playSuccess } from "../sounds";
 import { fmtMoney, fmtFecha, iconoPorCategoria } from "../format";
 import {
   ORDENES,
@@ -28,6 +28,30 @@ import { Cargando, ErrorEstado, SkeletonFilas, Vacio } from "./Estado";
 import MensajeError from "./MensajeError";
 
 const SIN_CATEGORIA = "Sin categoría";
+
+// Para elegir varios en «A revisar».
+function claveDe(t) {
+  return t.idCaptura || (t.idMail ? `mail-${t.idMail}` : `${t.tipo}-${t.id || `${t.fecha}-${t.hora || ""}-${t.monto}-${t.descripcion || ""}`}`);
+}
+
+// Con qué se identifica la fila en la planilla (igual que EditarMovimientoDialog).
+function criterioDe(t) {
+  return {
+    ...(t.id ? { id: t.id } : {}),
+    ...(t.tipo === "gasto"
+      ? { fecha: t.fecha, hora: t.hora, monto: t.monto }
+      : { fecha: t.fecha, monto: t.monto, descripcion: t.descripcion }),
+  };
+}
+
+function datosDe(t) {
+  const { fecha, hora, monto, descripcion = "", categoria = "", cuenta } = t;
+  return { fecha, ...(t.tipo === "gasto" ? { hora } : {}), monto, descripcion, categoria, cuenta };
+}
+
+function sinTipo({ tipo: _tipo, ...resto }) {
+  return resto;
+}
 
 export default function MovimientosTab({
   gastos,
@@ -54,6 +78,9 @@ export default function MovimientosTab({
   const [editando, setEditando] = useState(null);
   const [confirmando, setConfirmando] = useState(false);
   const [errorConfirmar, setErrorConfirmar] = useState("");
+  // Elegir varios en «A revisar»: null = sin elegir; si no, las claves elegidas.
+  const [elegidos, setElegidos] = useState(null);
+  const [trabajando, setTrabajando] = useState("");
   const { avisar } = useAvisos();
   const confirmar = useConfirmar();
   const idOrden = useId();
@@ -75,6 +102,7 @@ export default function MovimientosTab({
   const cantidadARevisar = combinados.filter((t) => t.aRevisar).length;
   // Si ya no queda nada por revisar, el filtro vuelve a "Todos".
   const filtroActivo = filtro === "revisar" && cantidadARevisar === 0 ? "todos" : filtro;
+  const eligiendo = filtroActivo === "revisar" && elegidos !== null;
 
   const textoBusqueda = busqueda.trim().toLowerCase();
   const pasaTipoYBusqueda = (t) => {
@@ -176,6 +204,166 @@ export default function MovimientosTab({
     }
   }
 
+  // --- Elegir varios en «A revisar» ---
+  const elegibles = filtrados.filter((t) => t.aRevisar);
+  const listaElegidos = eligiendo ? elegibles.filter((t) => elegidos.has(claveDe(t))) : [];
+  const todosElegidos = eligiendo && elegibles.length > 0 && listaElegidos.length === elegibles.length;
+
+  function empezarAElegir() {
+    playClick();
+    setErrorConfirmar("");
+    setElegidos(new Set());
+  }
+
+  function dejarDeElegir() {
+    setElegidos(null);
+  }
+
+  function alternarElegido(t) {
+    const k = claveDe(t);
+    setElegidos((prev) => {
+      const nuevo = new Set(prev);
+      if (nuevo.has(k)) nuevo.delete(k);
+      else nuevo.add(k);
+      return nuevo;
+    });
+  }
+
+  function elegirTodos() {
+    setElegidos(todosElegidos ? new Set() : new Set(elegibles.map(claveDe)));
+  }
+
+  // Cuenta para confirmar un gasto de mail sin confirmar sin abrirlo: la
+  // suya si existe; si no, una de la moneda del mail o la primera
+  // (igual que arranca el formulario).
+  function cuentaPara(t) {
+    if (cuentas?.some((c) => c.nombre === t.cuenta)) return t.cuenta;
+    const moneda = t.moneda || "ARS";
+    return cuentas?.find((c) => (c.moneda || "ARS") === moneda)?.nombre || cuentas?.[0]?.nombre || t.cuenta;
+  }
+
+  async function descartarElegidos() {
+    const lista = listaElegidos;
+    if (!lista.length) return;
+    const capturas = lista.filter((t) => t.idCaptura);
+    const otros = lista.filter((t) => !t.idCaptura);
+    // Los de Mercado Pago se pueden deshacer; los de mails, no: ahí se pregunta.
+    if (otros.length) {
+      const n = lista.length;
+      const seguro = await confirmar({
+        titulo: n === 1 ? "¿Descartar el movimiento elegido?" : `¿Descartar los ${n} movimientos elegidos?`,
+        texto: "No se van a sumar a tus gastos.",
+        si: "Descartar",
+        peligro: true,
+      });
+      if (!seguro) return;
+    }
+    setTrabajando("descartar");
+    setErrorConfirmar("");
+    let hechos = 0;
+    try {
+      if (capturas.length) {
+        quitarCapturasMP(capturas.map((t) => t.idCaptura));
+        hechos += capturas.length;
+      }
+      for (const t of otros) {
+        if (t.sinConfirmar && t.idMail) await descartarGastoDeMail(t.idMail);
+        else await borrarMovimiento(t.tipo, t, criterioDe(t));
+        hechos++;
+      }
+      playBorrar();
+      const texto = hechos === 1 ? "1 movimiento descartado" : `${hechos} movimientos descartados`;
+      if (capturas.length && !otros.length) {
+        const guardados = capturas.map(sinTipo);
+        avisar(texto, "exito", {
+          accion: "Deshacer",
+          onAccion: () => {
+            restaurarCapturasMP(guardados);
+            playDeshacer();
+            avisar(guardados.length === 1 ? "Listo, volvió" : `Listo, volvieron los ${guardados.length}`);
+          },
+        });
+      } else avisar(texto);
+      setElegidos(null);
+      if (otros.length) onCambio?.();
+    } catch (err) {
+      playError();
+      setErrorConfirmar(
+        (hechos ? `Descarté ${hechos}, pero no pude con el resto. ` : "") +
+          (err.message || "No se pudieron descartar. Probá de nuevo."),
+      );
+      setElegidos(new Set());
+      if (hechos) onCambio?.();
+    } finally {
+      setTrabajando("");
+    }
+  }
+
+  async function confirmarElegidos() {
+    const lista = listaElegidos.filter((t) => !t.sinMonto);
+    const sinMonto = listaElegidos.length - lista.length;
+    if (!lista.length) {
+      setErrorConfirmar("Los elegidos no tienen monto: tocalos de a uno para completarlo.");
+      return;
+    }
+    setTrabajando("confirmar");
+    setErrorConfirmar("");
+    let hechos = 0;
+    // Para deshacer los de Mercado Pago: el gasto nuevo y la captura como estaba.
+    const deshacer = [];
+    let soloCapturas = true;
+    try {
+      for (const t of lista) {
+        if (t.idCaptura) {
+          const datos = { ...datosDe(t), id: nuevoIdMovimiento() };
+          await agregarMovimiento("gasto", datos, { deFondo: true });
+          quitarCapturaMP(t.idCaptura);
+          deshacer.push({ datos, captura: sinTipo(t) });
+        } else {
+          soloCapturas = false;
+          if (t.sinConfirmar && t.idMail) await confirmarGastoDeMail(t.idMail, { ...datosDe(t), cuenta: cuentaPara(t) });
+          else await editarMovimiento(t.tipo, t, criterioDe(t), datosDe(t));
+        }
+        hechos++;
+      }
+      playSuccess();
+      const texto =
+        (hechos === 1 ? "1 movimiento confirmado" : `${hechos} movimientos confirmados`) +
+        (sinMonto ? `. ${sinMonto === 1 ? "Queda 1 sin monto" : `Quedan ${sinMonto} sin monto`} para completar.` : "");
+      if (soloCapturas) {
+        avisar(texto, "exito", {
+          accion: "Deshacer",
+          onAccion: async () => {
+            try {
+              for (const d of deshacer) {
+                await borrarMovimiento("gasto", d.datos, criterioDe({ ...d.datos, tipo: "gasto" }));
+              }
+              restaurarCapturasMP(deshacer.map((d) => d.captura));
+              playDeshacer();
+              avisar("Listo, volvieron a «A revisar»");
+              onCambio?.();
+            } catch (err) {
+              playError();
+              avisar(err.message || "No pude deshacerlo. Borralos desde Movimientos.", "error");
+            }
+          },
+        });
+      } else avisar(texto);
+      setElegidos(null);
+      onCambio?.();
+    } catch (err) {
+      playError();
+      setErrorConfirmar(
+        (hechos ? `Confirmé ${hechos}, pero no pude con el resto. ` : "") +
+          (err.message || "No se pudieron confirmar. Probá de nuevo."),
+      );
+      setElegidos(new Set());
+      if (hechos) onCambio?.();
+    } finally {
+      setTrabajando("");
+    }
+  }
+
   const cargando = gastos.cargando || ingresos.cargando;
   const error = (gastos.error && !gastos.data) || (ingresos.error && !ingresos.data) ? gastos.error || ingresos.error : "";
   const periodoMasLargo = RANGOS[RANGOS.length - 1];
@@ -188,18 +376,27 @@ export default function MovimientosTab({
     const hora = horaCorta(t.hora);
     const categoria = t.categoria || SIN_CATEGORIA;
     const cuando = conFecha ? [fmtFecha(t.fecha), hora].filter(Boolean).join(" · ") : hora;
+    const elegible = eligiendo && t.aRevisar;
+    const elegido = elegible && elegidos.has(claveDe(t));
     return (
       <button
         type="button"
-        className={"movimiento mov-fila" + (t.guardando ? " mov-guardando" : "")}
+        className={"movimiento mov-fila" + (t.guardando ? " mov-guardando" : "") + (elegible ? " mov-elegible" : "") + (elegido ? " mov-elegido" : "")}
         aria-busy={t.guardando || undefined}
+        aria-pressed={elegible ? elegido : undefined}
         data-tour={esPrimera ? "primer-movimiento" : undefined}
-        onClick={() => setEditando(t)}
-        aria-label={`${t.aRevisar ? "Revisar" : "Editar"} ${esIngreso ? "ingreso" : "gasto"}${t.aRevisar ? (t.origenMail === "WhatsApp" ? " mandado por WhatsApp" : t.idCaptura ? " leído de Mercado Pago" : " detectado en tus mails") : ""}: ${t.descripcion || "sin descripción"}, ${categoria}, ${esIngreso ? "más" : "menos"} ${monto}, ${fmtFecha(t.fecha)}${hora ? ` a las ${hora}` : ""}${t.pendiente ? ", sin subir" : t.guardando ? ", guardando" : ""}`}
+        onClick={() => (elegible ? alternarElegido(t) : setEditando(t))}
+        aria-label={`${elegible ? "Elegir" : t.aRevisar ? "Revisar" : "Editar"} ${esIngreso ? "ingreso" : "gasto"}${t.aRevisar ? (t.origenMail === "WhatsApp" ? " mandado por WhatsApp" : t.idCaptura ? " leído de Mercado Pago" : " detectado en tus mails") : ""}: ${t.descripcion || "sin descripción"}, ${categoria}, ${esIngreso ? "más" : "menos"} ${monto}, ${fmtFecha(t.fecha)}${hora ? ` a las ${hora}` : ""}${t.pendiente ? ", sin subir" : t.guardando ? ", guardando" : ""}`}
       >
-        <span className="mov-icono" style={{ "--mov-color": colorDeCategoria(categoria) }} aria-hidden="true">
-          <i className={iconoPorCategoria(t.categoria)} />
-        </span>
+        {elegible ? (
+          <span className="mov-icono mov-check" aria-hidden="true">
+            {elegido && <i className="ph ph-check" />}
+          </span>
+        ) : (
+          <span className="mov-icono" style={{ "--mov-color": colorDeCategoria(categoria) }} aria-hidden="true">
+            <i className={iconoPorCategoria(t.categoria)} />
+          </span>
+        )}
         <span className="movimiento-texto">
           <span className="movimiento-desc">{t.descripcion || "Sin descripción"}</span>
           <span className="texto-tenue texto-chico mov-detalle">
@@ -357,20 +554,60 @@ export default function MovimientosTab({
         )}
       </div>
 
-      {filtroActivo === "revisar" && (
+      {filtroActivo === "revisar" && !eligiendo && (
         <div className="pila-chica">
-          <button
-            type="button"
-            className="btn btn-primary btn-alinear-inicio"
-            onClick={confirmarTodos}
-            disabled={confirmando}
-          >
-            <i className="ph ph-checks" aria-hidden="true" />
-            {confirmando ? "Confirmando…" : `Confirmar todos (${cantidadARevisar})`}
-          </button>
-          {errorConfirmar && (
-            <MensajeError>{errorConfirmar}</MensajeError>
-          )}
+          <div className="mov-revisar-acciones">
+            <button type="button" className="btn btn-primary" onClick={confirmarTodos} disabled={confirmando}>
+              <i className="ph ph-checks" aria-hidden="true" />
+              {confirmando ? "Confirmando…" : `Confirmar todos (${cantidadARevisar})`}
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={empezarAElegir} disabled={confirmando}>
+              <i className="ph ph-check-square-offset" aria-hidden="true" />
+              Elegir varios
+            </button>
+          </div>
+          {errorConfirmar && <MensajeError>{errorConfirmar}</MensajeError>}
+        </div>
+      )}
+
+      {eligiendo && (
+        <div className="mov-eleccion" role="region" aria-label="Movimientos elegidos">
+          <div className="mov-eleccion-cabeza">
+            <p className="mov-eleccion-cuenta" aria-live="polite">
+              {listaElegidos.length === 0
+                ? "Tocá los que quieras"
+                : listaElegidos.length === 1
+                  ? "1 elegido"
+                  : `${listaElegidos.length} elegidos`}
+            </p>
+            <button type="button" className="btn btn-texto" onClick={elegirTodos} disabled={!!trabajando}>
+              {todosElegidos ? "Ninguno" : "Todos"}
+            </button>
+            <button type="button" className="btn btn-texto" onClick={dejarDeElegir} disabled={!!trabajando}>
+              Listo
+            </button>
+          </div>
+          <div className="mov-eleccion-botones">
+            <button
+              type="button"
+              className="btn btn-secondary btn-peligro"
+              onClick={descartarElegidos}
+              disabled={!listaElegidos.length || !!trabajando}
+            >
+              <i className="ph ph-trash" aria-hidden="true" />
+              {trabajando === "descartar" ? "Descartando…" : "Descartar"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={confirmarElegidos}
+              disabled={!listaElegidos.length || !!trabajando}
+            >
+              <i className="ph ph-check" aria-hidden="true" />
+              {trabajando === "confirmar" ? "Confirmando…" : "Confirmar"}
+            </button>
+          </div>
+          {errorConfirmar && <MensajeError>{errorConfirmar}</MensajeError>}
         </div>
       )}
 
@@ -395,7 +632,10 @@ export default function MovimientosTab({
                   ...(cantidadARevisar > 0 ? [["revisar", `A revisar (${cantidadARevisar})`, "ph ph-envelope-simple"]] : []),
                 ].map(([valor, texto, icono]) => (
                   <label className="chip-radio" key={valor}>
-                    <input type="radio" name="filtro-mov" checked={filtroActivo === valor} onChange={() => setFiltro(valor)} />
+                    <input type="radio" name="filtro-mov" checked={filtroActivo === valor} onChange={() => {
+                        setFiltro(valor);
+                        setElegidos(null);
+                      }} />
                     <i className={icono} aria-hidden="true" />
                     {texto}
                   </label>

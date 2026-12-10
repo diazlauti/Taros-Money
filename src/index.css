@@ -1291,6 +1291,61 @@ gap: var(--space-1);
 font-size: var(--text-md);
 }
 
+/* Elegir varios en «A revisar» */
+.mov-revisar-acciones {
+display: flex;
+flex-wrap: wrap;
+gap: var(--space-2);
+}
+
+.mov-eleccion {
+position: sticky;
+top: 0;
+z-index: var(--z-nav);
+display: flex;
+flex-direction: column;
+gap: var(--space-2);
+padding: var(--space-3);
+background: var(--color-surface);
+border: var(--border-thin) solid var(--color-borde);
+border-radius: var(--radius-md);
+box-shadow: var(--shadow-sm);
+}
+
+.mov-eleccion-cabeza {
+display: flex;
+align-items: center;
+gap: var(--space-3);
+}
+
+.mov-eleccion-cuenta {
+margin: 0;
+margin-right: auto;
+font-weight: var(--weight-bold);
+}
+
+.mov-eleccion-botones {
+display: grid;
+grid-template-columns: 1fr 1fr;
+gap: var(--space-2);
+}
+
+.mov-check {
+background: var(--color-surface);
+border: var(--border) solid var(--color-borde-fuerte);
+}
+
+.mov-fila.mov-elegido,
+.mov-fila.mov-elegido:hover {
+background: var(--color-accent-suave);
+}
+
+.mov-elegido .mov-check {
+background: var(--color-accent);
+border-color: var(--color-accent);
+color: var(--color-on-accent);
+}
+
 /* --- Barra de progreso --- */
 
 .progreso-pista {

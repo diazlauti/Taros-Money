@@ -113,3 +113,15 @@ export function agregarCapturasMP(leidos, { gastos = [], cuentas = [] } = {}) {
 export function quitarCapturaMP(idCaptura) {
   guardar(leer().filter((c) => c.idCaptura !== idCaptura));
 }
+
+// Varios de una (elegir varios en «A revisar»).
+export function quitarCapturasMP(ids) {
+  const fuera = new Set(ids);
+  guardar(leer().filter((c) => !fuera.has(c.idCaptura)));
+}
+
+// Deshacer: vuelven tal cual estaban.
+export function restaurarCapturasMP(capturas) {
+  const ids = new Set(capturas.map((c) => c.idCaptura));
+  guardar([...leer().filter((c) => !ids.has(c.idCaptura)), ...capturas]);
+}
