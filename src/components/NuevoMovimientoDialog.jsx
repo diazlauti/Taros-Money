@@ -181,7 +181,7 @@ export default function NuevoMovimientoDialog({
   async function enviarTransferencia() {
     const monto = parseMonto(form.monto);
     const descripcion = form.descripcion.trim();
-    const comun = { fecha: form.fecha, monto, categoria: "Transferencia" };
+    const comun = { fecha: form.fecha, hora: form.hora, monto, categoria: "Transferencia" };
     const datos = JSON.stringify({ ...comun, descripcion, origen: form.cuenta, destino: form.cuentaDestino });
     if (ultimoEnvioTransferencia.current.datos !== datos) {
       ultimoEnvioTransferencia.current = { datos, idGasto: nuevoIdMovimiento(), idIngreso: nuevoIdMovimiento() };
@@ -190,7 +190,7 @@ export default function NuevoMovimientoDialog({
     const [{ enCola: enColaGasto }, { enCola: enColaIngreso }] = await Promise.all([
       agregarMovimiento(
         "gasto",
-        { ...comun, hora: form.hora, descripcion: descripcion || `Transferencia a ${form.cuentaDestino}`, cuenta: form.cuenta, id: idGasto },
+        { ...comun, descripcion: descripcion || `Transferencia a ${form.cuentaDestino}`, cuenta: form.cuenta, id: idGasto },
         { deFondo: true },
       ),
       agregarMovimiento(
