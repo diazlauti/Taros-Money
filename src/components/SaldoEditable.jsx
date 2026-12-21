@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fmtMoney, parseMonto } from "../format";
+import InputMonto from "./InputMonto";
 import MensajeError from "./MensajeError";
 
 // El saldo de una cuenta, que se toca y se cambia ahí mismo. Enter guarda,
@@ -67,17 +68,15 @@ export default function SaldoEditable({ cuenta, onGuardar }) {
   return (
     <form className="saldo-editable-form" onSubmit={guardar} noValidate>
       <div className="saldo-editable-fila">
-        <input
+        <InputMonto
           ref={input}
-          className="input input-monto"
-          type="text"
-          inputMode="decimal"
           autoComplete="off"
           enterKeyHint="done"
           aria-label={`Saldo real de ${cuenta.nombre} (${moneda})`}
           aria-invalid={error ? true : undefined}
           value={texto}
-          onChange={(e) => setTexto(e.target.value)}
+          moneda={moneda}
+          onChange={setTexto}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.stopPropagation();

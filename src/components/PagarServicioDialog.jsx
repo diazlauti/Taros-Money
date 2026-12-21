@@ -7,6 +7,7 @@ import { playError, playSuccess } from "../sounds";
 import { errorMonto } from "../validaciones";
 import Campo from "./Campo";
 import Dialog from "./Dialog";
+import InputMonto from "./InputMonto";
 import MensajeError from "./MensajeError";
 
 // Marca un servicio como pagado este mes. El monto arranca con el
@@ -68,16 +69,14 @@ export default function PagarServicioDialog({ servicio, cuentas, monedaPorCuenta
             error={v.visible("monto")}
           >
             {(p) => (
-              <input
+              <InputMonto
                 {...p}
                 data-autofocus
-                className="input input-monto"
-                type="text"
-                inputMode="decimal"
                 autoComplete="off"
                 placeholder="0"
                 value={form.monto}
-                onChange={(e) => campo("monto", e.target.value)}
+                moneda={monedaPorCuenta[form.cuenta] || "ARS"}
+                onChange={(valor) => campo("monto", valor)}
                 onBlur={() => v.tocar("monto")}
               />
             )}

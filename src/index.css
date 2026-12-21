@@ -1764,6 +1764,46 @@ font-size: var(--text-xl);
 font-weight: var(--weight-bold);
 }
 
+.input-monto-wrap {
+display: flex;
+align-items: center;
+gap: var(--space-1);
+min-height: var(--tap);
+width: 100%;
+background: var(--color-surface);
+border: var(--border-thin) solid var(--color-borde-fuerte);
+border-radius: var(--radius-md);
+padding-inline-start: var(--space-3);
+}
+
+.input-monto-wrap:has(.input[aria-invalid="true"]) {
+border-color: var(--error);
+}
+
+.input-monto-wrap:has(.input:focus-visible) {
+outline: var(--focus-ring) solid var(--color-focus);
+outline-offset: var(--border);
+}
+
+.input-monto-signo {
+color: var(--color-text-dim);
+font-size: var(--text-xl);
+font-weight: var(--weight-bold);
+font-family: var(--font-num);
+white-space: nowrap;
+}
+
+.input-monto-wrap .input-monto {
+border: none;
+background: transparent;
+min-height: auto;
+padding-inline-start: 0;
+}
+
+.input-monto-wrap .input-monto:focus-visible {
+outline: none;
+}
+
 .fila-2 {
 display: flex;
 flex-wrap: wrap;

@@ -4,6 +4,7 @@ import { useValidacion } from "../hooks";
 import { errorMonto } from "../validaciones";
 import Campo from "./Campo";
 import Dialog from "./Dialog";
+import InputMonto from "./InputMonto";
 import MensajeError from "./MensajeError";
 
 // Pide un monto en un diálogo propio (reemplaza al window.prompt de antes).
@@ -38,16 +39,13 @@ export default function MontoDialog({ titulo, etiqueta, ayuda, placeholder = "0"
       <form className="form" onSubmit={enviar} noValidate>
         <Campo etiqueta={etiqueta} ayuda={ayuda} error={v.visible("monto")}>
           {(p) => (
-            <input
+            <InputMonto
               {...p}
               data-autofocus
-              className="input input-monto"
-              type="text"
-              inputMode="decimal"
               autoComplete="off"
               placeholder={placeholder}
               value={form.monto}
-              onChange={(e) => setForm((f) => ({ ...f, monto: e.target.value }))}
+              onChange={(valor) => setForm((f) => ({ ...f, monto: valor }))}
               onBlur={() => v.tocar("monto")}
             />
           )}

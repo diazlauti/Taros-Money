@@ -12,6 +12,7 @@ import { validarMovimiento } from "../validaciones";
 import Campo from "./Campo";
 import CategoriaChips from "./CategoriaChips";
 import Dialog from "./Dialog";
+import InputMonto from "./InputMonto";
 import MensajeError from "./MensajeError";
 
 // Editar o borrar un gasto o un ingreso (mismo formulario).
@@ -253,14 +254,12 @@ export default function EditarMovimientoDialog({ movimiento, tipo, categorias, c
         )}
         <Campo etiqueta="Monto" error={v.visible("monto")}>
           {(p) => (
-            <input
+            <InputMonto
               {...p}
-              className="input input-monto"
-              type="text"
-              inputMode="decimal"
               autoComplete="off"
               value={form.monto}
-              onChange={(e) => campo("monto", e.target.value)}
+              moneda={monedaCuenta}
+              onChange={(valor) => campo("monto", valor)}
               // Sin monto arranca vacío: que no marque error apenas se abre.
               onBlur={() => (form.monto || !sinMonto) && v.tocar("monto")}
             />

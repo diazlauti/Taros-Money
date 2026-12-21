@@ -15,6 +15,7 @@ import Dialog from "./Dialog";
 import EscanearTicket from "./EscanearTicket";
 import Explicacion from "./Explicacion";
 import { Cargando, ErrorEstado, Skeleton } from "./Estado";
+import InputMonto from "./InputMonto";
 import PrimeraCuenta from "./PrimeraCuenta";
 import MensajeError from "./MensajeError";
 
@@ -318,16 +319,14 @@ export default function NuevoMovimientoDialog({
 
         <Campo etiqueta="Monto" error={v.visible("monto")}>
           {(p) => (
-            <input
+            <InputMonto
               {...p}
               data-autofocus
-              className="input input-monto"
-              type="text"
-              inputMode="decimal"
               autoComplete="off"
               placeholder="0"
               value={form.monto}
-              onChange={(e) => campo("monto", e.target.value)}
+              moneda={monedaDeCuenta(form.cuenta)}
+              onChange={(valor) => campo("monto", valor)}
               onBlur={() => v.tocar("monto")}
             />
           )}
