@@ -14,8 +14,7 @@ import CategoriaChips from "./CategoriaChips";
 import Dialog from "./Dialog";
 import MensajeError from "./MensajeError";
 
-// Editar o borrar un gasto o un ingreso (mismo formulario; los ingresos no
-// tienen hora en la planilla).
+// Editar o borrar un gasto o un ingreso (mismo formulario).
 export default function EditarMovimientoDialog({ movimiento, tipo, categorias, cuentas, monedaPorCuenta, onClose, onGuardado }) {
   const { avisar } = useAvisos();
   const confirmar = useConfirmar();
@@ -59,12 +58,14 @@ export default function EditarMovimientoDialog({ movimiento, tipo, categorias, c
   const puedeIgnorar =
     movimiento.aRevisar && movimiento.origenMail && movimiento.origenMail !== "Mercado Pago" && !deWhatsApp && !deCaptura;
   const [ignorar, setIgnorar] = useState(false);
-  const v = useValidacion(form, (f) => validarMovimiento(f, esGasto));
+  const v = useValidacion(form, validarMovimiento);
 
   // Identifica la fila original en la planilla por su ID. Van también los
-  // datos tal como estaban al cargar (gastos: fecha + hora + monto; ingresos,
-  // que no tienen hora: fecha + monto + descripción): el backend los usa para
-  // confirmar que el ID sigue en esa fila, y para buscarla si no tiene ID.
+  // datos tal como estaban al cargar (gastos: fecha + hora + monto; ingresos:
+  // fecha + monto + descripción — el backend los sigue identificando así,
+  // sin la hora, para no romper filas viejas que todavía no la tienen):
+  // el backend los usa para confirmar que el ID sigue en esa fila, y para
+  // buscarla si no tiene ID.
   const criterio = {
     ...(movimiento.id ? { id: movimiento.id } : {}),
     ...(esGasto
@@ -83,11 +84,11 @@ export default function EditarMovimientoDialog({ movimiento, tipo, categorias, c
     setError("");
     const cambios = {
       fecha: form.fecha,
+      hora: form.hora,
       categoria: form.categoria,
       descripcion: form.descripcion.trim(),
       monto: parseMonto(form.monto),
       cuenta: form.cuenta,
-      ...(esGasto ? { hora: form.hora } : {}),
     };
     try {
       let enCola = false;
@@ -123,11 +124,11 @@ export default function EditarMovimientoDialog({ movimiento, tipo, categorias, c
   async function deshacerBorrado() {
     const original = {
       fecha: movimiento.fecha,
+      hora: movimiento.hora || "",
       categoria: movimiento.categoria || "",
       descripcion: movimiento.descripcion || "",
       monto: movimiento.monto,
       cuenta: movimiento.cuenta,
-      ...(esGasto ? { hora: movimiento.hora } : {}),
     };
     try {
       await agregarMovimiento(tipo, original);
@@ -312,20 +313,18 @@ export default function EditarMovimientoDialog({ movimiento, tipo, categorias, c
               />
             )}
           </Campo>
-          {esGasto && (
-            <Campo etiqueta="Hora" error={v.visible("hora")}>
-              {(p) => (
-                <input
-                  {...p}
-                  className="input"
-                  type="time"
-                  value={form.hora}
-                  onChange={(e) => campo("hora", e.target.value)}
-                  onBlur={() => v.tocar("hora")}
-                />
-              )}
-            </Campo>
-          )}
+          <Campo etiqueta="Hora" error={v.visible("hora")}>
+            {(p) => (
+              <input
+                {...p}
+                className="input"
+                type="time"
+                value={form.hora}
+                onChange={(e) => campo("hora", e.target.value)}
+                onBlur={() => v.tocar("hora")}
+              />
+            )}
+          </Campo>
         </div>
 
         {puedeIgnorar && (

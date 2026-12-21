@@ -8,11 +8,11 @@ export function errorMonto(texto, { permitirVacio = false, mensaje } = {}) {
   return parseMonto(texto) > 0 ? "" : mensaje || "Escribí solo números mayores a 0, por ejemplo 1500 o 1500,50.";
 }
 
-export function validarMovimiento({ monto, fecha, hora }, conHora) {
+export function validarMovimiento({ monto, fecha, hora }) {
   return {
     monto: errorMonto(monto),
     fecha: fecha ? "" : "Elegí la fecha.",
-    hora: conHora && !hora ? "Elegí la hora." : "",
+    hora: hora ? "" : "Elegí la hora.",
   };
 }
 

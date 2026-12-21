@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { ajustarCuenta, crearCuenta } from "../api";
 import { avisarAccionTour } from "../tour";
 import { useAvisos } from "../avisos";
-import { fmtMoney, parseMonto } from "../format";
+import { parseMonto } from "../format";
 import { etiquetaMoneda } from "../monedas";
 import { useValidacion } from "../hooks";
 import { playError, playSuccess } from "../sounds";
@@ -122,13 +122,11 @@ export default function CuentasTab({ cuentas, monedasActivas = [], onCambio, onC
                 </button>
               )}
             </div>
-            {c.esTarjeta ? (
-              <>
-                <div className="monto-medio">{fmtMoney(c.saldo, c.moneda)}</div>
-                <span className="texto-tenue texto-chico">Se actualiza sola con los mails del banco</span>
-              </>
-            ) : (
-              <SaldoEditable cuenta={c} onGuardar={(valor) => ajustar(c, valor)} />
+            <SaldoEditable cuenta={c} onGuardar={(valor) => ajustar(c, valor)} />
+            {c.esTarjeta && (
+              <span className="texto-tenue texto-chico">
+                Se actualiza sola con los mails del banco — corregí acá si hace rato que no se actualiza.
+              </span>
             )}
           </li>
         ))}

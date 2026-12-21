@@ -89,7 +89,7 @@ export default function NuevoMovimientoDialog({
     (f) =>
       esTransferencia
         ? validarTransferencia({ ...f, cuentaOrigen: f.cuenta, cuentaDestino: f.cuentaDestino })
-        : validarMovimiento(f, tipo === "gasto"),
+        : validarMovimiento(f),
   );
 
   // Un ingreso manual casi nunca entra directo a la tarjeta (la pensión, la
@@ -421,20 +421,18 @@ export default function NuevoMovimientoDialog({
               />
             )}
           </Campo>
-          {(tipo === "gasto" || esTransferencia) && (
-            <Campo etiqueta="Hora" error={v.visible("hora")}>
-              {(p) => (
-                <input
-                  {...p}
-                  className="input"
-                  type="time"
-                  value={form.hora}
-                  onChange={(e) => campo("hora", e.target.value)}
-                  onBlur={() => v.tocar("hora")}
-                />
-              )}
-            </Campo>
-          )}
+          <Campo etiqueta="Hora" error={v.visible("hora")}>
+            {(p) => (
+              <input
+                {...p}
+                className="input"
+                type="time"
+                value={form.hora}
+                onChange={(e) => campo("hora", e.target.value)}
+                onBlur={() => v.tocar("hora")}
+              />
+            )}
+          </Campo>
         </div>
 
         {error && (
