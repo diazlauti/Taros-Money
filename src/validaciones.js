@@ -16,6 +16,19 @@ export function validarMovimiento({ monto, fecha, hora }, conHora) {
   };
 }
 
+export function validarTransferencia({ monto, fecha, hora, cuentaOrigen, cuentaDestino }) {
+  return {
+    monto: errorMonto(monto),
+    fecha: fecha ? "" : "Elegí la fecha.",
+    hora: hora ? "" : "Elegí la hora.",
+    cuentaDestino: !cuentaDestino
+      ? "Elegí a qué cuenta va la plata."
+      : cuentaDestino === cuentaOrigen
+      ? "Elegí una cuenta distinta a la de origen."
+      : "",
+  };
+}
+
 export function errorDiaCobro(texto) {
   if (!String(texto ?? "").trim()) return "Escribí el día del mes en que te cobran.";
   const n = Number(texto);

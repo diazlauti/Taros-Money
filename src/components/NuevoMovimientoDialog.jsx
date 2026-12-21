@@ -6,7 +6,7 @@ import { movimientosFrecuentes } from "../cargaRapida";
 import { montoParaFormulario } from "../escanear";
 import { fmtMoney, parseMonto } from "../format";
 import { useValidacion } from "../hooks";
-import { validarMovimiento } from "../validaciones";
+import { validarMovimiento, validarTransferencia } from "../validaciones";
 import { playClick, playError, playSuccess } from "../sounds";
 import { avisarAccionTour } from "../tour";
 import Campo from "./Campo";
@@ -62,6 +62,7 @@ export default function NuevoMovimientoDialog({
     // formulario apenas carga la app): el chip se marca solo cuando llegan.
     categoria: inicial?.categoria || "",
     cuenta: (cuentaTarjeta || primeraNoTarjeta)?.nombre || "",
+    cuentaDestino: "",
   }));
   const frecuentes = useMemo(
     () => movimientosFrecuentes(tipo === "gasto" ? gastos : ingresos),
@@ -73,7 +74,23 @@ export default function NuevoMovimientoDialog({
   // si el primer intento sí había llegado, no se carga dos veces. Si cambiaste
   // algo, es otro movimiento y lleva ID nuevo.
   const ultimoEnvio = useRef({ datos: "", id: "" });
-  const v = useValidacion(form, (f) => validarMovimiento(f, tipo === "gasto"));
+  // Una transferencia es un gasto y un ingreso a la vez: dos IDs propios,
+  // mismo mecanismo de "no lo subas dos veces" que un movimiento solo.
+  const ultimoEnvioTransferencia = useRef({ datos: "", idGasto: "", idIngreso: "" });
+  const esTransferencia = tipo === "transferencia";
+  const monedaDeCuenta = (nombre) => cuentas?.find((c) => c.nombre === nombre)?.moneda || "ARS";
+  // Para transferir hacen falta dos cuentas de la misma moneda (de dólares a
+  // pesos habría que convertir, y no es lo que pidió esto).
+  const cuentasDestinoPosibles = esTransferencia
+    ? (cuentas || []).filter((c) => c.nombre !== form.cuenta && c.moneda === monedaDeCuenta(form.cuenta))
+    : [];
+  const v = useValidacion(
+    form,
+    (f) =>
+      esTransferencia
+        ? validarTransferencia({ ...f, cuentaOrigen: f.cuenta, cuentaDestino: f.cuentaDestino })
+        : validarMovimiento(f, tipo === "gasto"),
+  );
 
   // Un ingreso manual casi nunca entra directo a la tarjeta (la pensión, la
   // única plata que sí llega ahí, se carga sola por mail) — si cambiás a
@@ -81,20 +98,31 @@ export default function NuevoMovimientoDialog({
   // puesto por inercia, que fue justo lo que pasó con el regalo de cumple
   // que quedó mal taggeado.
   useEffect(() => {
-    const preferida = tipo === "ingreso"
+    const preferida = tipo === "ingreso" || tipo === "transferencia"
       ? primeraNoTarjeta || cuentaTarjeta
       : cuentaTarjeta || primeraNoTarjeta;
     if (preferida) campo("cuenta", preferida.nombre);
+    if (tipo !== "transferencia") campo("cuentaDestino", "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tipo]);
 
   // Si las cuentas llegan después de abrir el formulario, se elige una.
   useEffect(() => {
     if (form.cuenta || !cuentas?.length) return;
-    const preferida = tipo === "ingreso" ? primeraNoTarjeta || cuentaTarjeta : cuentaTarjeta || primeraNoTarjeta;
+    const preferida = tipo === "ingreso" || tipo === "transferencia" ? primeraNoTarjeta || cuentaTarjeta : cuentaTarjeta || primeraNoTarjeta;
     if (preferida) campo("cuenta", preferida.nombre);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cuentas]);
+
+  // La cuenta a la que va la plata se elige sola (la primera distinta y de
+  // la misma moneda que la de origen); si cambiás la de origen y la elegida
+  // deja de servir (otra moneda, o es la misma), se vuelve a elegir.
+  useEffect(() => {
+    if (!esTransferencia) return;
+    const sigueSirviendo = cuentasDestinoPosibles.some((c) => c.nombre === form.cuentaDestino);
+    if (!sigueSirviendo) campo("cuentaDestino", cuentasDestinoPosibles[0]?.nombre || "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [esTransferencia, form.cuenta, cuentas]);
 
   function campo(nombre, valor) {
     setForm((f) => ({ ...f, [nombre]: valor }));
@@ -144,6 +172,35 @@ export default function NuevoMovimientoDialog({
     return form.descripcion === fr.descripcion && form.categoria === fr.categoria && parseMonto(form.monto) === Number(fr.monto);
   }
 
+  // Una transferencia se carga como un gasto en la cuenta de origen y un
+  // ingreso en la de destino, los dos con la misma fecha/hora/monto y la
+  // categoría "Transferencia" (para no mezclarse con gastos o ingresos
+  // reales en los reportes). Las dos van "de fondo", como un movimiento
+  // nuevo cualquiera.
+  async function enviarTransferencia() {
+    const monto = parseMonto(form.monto);
+    const descripcion = form.descripcion.trim();
+    const comun = { fecha: form.fecha, monto, categoria: "Transferencia" };
+    const datos = JSON.stringify({ ...comun, descripcion, origen: form.cuenta, destino: form.cuentaDestino });
+    if (ultimoEnvioTransferencia.current.datos !== datos) {
+      ultimoEnvioTransferencia.current = { datos, idGasto: nuevoIdMovimiento(), idIngreso: nuevoIdMovimiento() };
+    }
+    const { idGasto, idIngreso } = ultimoEnvioTransferencia.current;
+    const [{ enCola: enColaGasto }, { enCola: enColaIngreso }] = await Promise.all([
+      agregarMovimiento(
+        "gasto",
+        { ...comun, hora: form.hora, descripcion: descripcion || `Transferencia a ${form.cuentaDestino}`, cuenta: form.cuenta, id: idGasto },
+        { deFondo: true },
+      ),
+      agregarMovimiento(
+        "ingreso",
+        { ...comun, descripcion: descripcion || `Transferencia de ${form.cuenta}`, cuenta: form.cuentaDestino, id: idIngreso },
+        { deFondo: true },
+      ),
+    ]);
+    return { enCola: enColaGasto || enColaIngreso };
+  }
+
   async function submit(e) {
     e.preventDefault();
     if (!v.intentar()) return;
@@ -154,24 +211,29 @@ export default function NuevoMovimientoDialog({
     setEnviando(true);
     setError("");
     try {
-      const payload = {
-        fecha: form.fecha,
-        hora: form.hora,
-        monto: parseMonto(form.monto),
-        descripcion: form.descripcion.trim(),
-        // Un link de carga rápida puede traer una categoría que no existe
-        // (?cat=…): sin chip marcado, se guarda sin categoría.
-        categoria: Array.isArray(categorias) && !categorias.includes(form.categoria) ? "" : form.categoria,
-      };
-      // El backend acredita/descuenta solo de la cuenta elegida (o la deja
-      // como "Cuscatlán" si no hay otra cuenta) en la misma llamada.
-      const datos = JSON.stringify({ tipo, ...payload, cuenta: form.cuenta });
-      if (ultimoEnvio.current.datos !== datos) ultimoEnvio.current = { datos, id: nuevoIdMovimiento() };
-      const id = ultimoEnvio.current.id;
-      // Sin conexión queda en el dispositivo y se sube solo cuando vuelve.
-      const { enCola } = await agregarMovimiento(tipo, { ...payload, cuenta: form.cuenta, id }, { deFondo: true });
+      let enCola = false;
+      if (esTransferencia) {
+        ({ enCola } = await enviarTransferencia());
+      } else {
+        const payload = {
+          fecha: form.fecha,
+          hora: form.hora,
+          monto: parseMonto(form.monto),
+          descripcion: form.descripcion.trim(),
+          // Un link de carga rápida puede traer una categoría que no existe
+          // (?cat=…): sin chip marcado, se guarda sin categoría.
+          categoria: Array.isArray(categorias) && !categorias.includes(form.categoria) ? "" : form.categoria,
+        };
+        // El backend acredita/descuenta solo de la cuenta elegida (o la deja
+        // como "Cuscatlán" si no hay otra cuenta) en la misma llamada.
+        const datos = JSON.stringify({ tipo, ...payload, cuenta: form.cuenta });
+        if (ultimoEnvio.current.datos !== datos) ultimoEnvio.current = { datos, id: nuevoIdMovimiento() };
+        const id = ultimoEnvio.current.id;
+        // Sin conexión queda en el dispositivo y se sube solo cuando vuelve.
+        ({ enCola } = await agregarMovimiento(tipo, { ...payload, cuenta: form.cuenta, id }, { deFondo: true }));
+      }
       playSuccess();
-      const guardado = tipo === "gasto" ? "Gasto guardado" : "Ingreso guardado";
+      const guardado = esTransferencia ? "Transferencia guardada" : tipo === "gasto" ? "Gasto guardado" : "Ingreso guardado";
       avisar(enCola ? `${guardado}. Se sube cuando vuelva internet.` : guardado);
       onGuardado?.(tipo);
       onClose();
@@ -221,11 +283,15 @@ export default function NuevoMovimientoDialog({
             <input type="radio" name="tipo-mov" checked={tipo === "ingreso"} onChange={() => setTipo("ingreso")} />
             Ingreso
           </label>
+          <label className="seg-opt">
+            <input type="radio" name="tipo-mov" checked={esTransferencia} onChange={() => setTipo("transferencia")} />
+            Transferir
+          </label>
         </div>
 
         {tipo === "gasto" && <EscanearTicket onLeido={usarTicket} onMovimientos={onMovimientos} />}
 
-        {frecuentes.length > 0 && (
+        {!esTransferencia && frecuentes.length > 0 && (
           <fieldset className="field">
             <legend className="titulo-con-info">
               {tipo === "gasto" ? "Tus gastos frecuentes" : "Tus ingresos frecuentes"}
@@ -267,7 +333,9 @@ export default function NuevoMovimientoDialog({
           )}
         </Campo>
 
-        <CategoriaChips categorias={categorias} valor={form.categoria} onChange={(c) => campo("categoria", c)} />
+        {!esTransferencia && (
+          <CategoriaChips categorias={categorias} valor={form.categoria} onChange={(c) => campo("categoria", c)} />
+        )}
 
         <Campo etiqueta="Descripción (opcional)">
           {(p) => (
@@ -275,14 +343,14 @@ export default function NuevoMovimientoDialog({
               {...p}
               className="input"
               type="text"
-              placeholder="Ej: Supermercado"
+              placeholder={esTransferencia ? "Ej: Ahorro del mes" : "Ej: Supermercado"}
               value={form.descripcion}
               onChange={(e) => campo("descripcion", e.target.value)}
             />
           )}
         </Campo>
 
-        {cuentas.length > 0 && (
+        {cuentas.length > 0 && !esTransferencia && (
           <Campo etiqueta="Cuenta">
             {(p) => (
               <select {...p} className="input" value={form.cuenta} onChange={(e) => campo("cuenta", e.target.value)}>
@@ -294,6 +362,50 @@ export default function NuevoMovimientoDialog({
               </select>
             )}
           </Campo>
+        )}
+
+        {esTransferencia && (
+          <div className="fila-2">
+            <Campo etiqueta="Desde">
+              {(p) => (
+                <select {...p} className="input" value={form.cuenta} onChange={(e) => campo("cuenta", e.target.value)}>
+                  {cuentas.map((c) => (
+                    <option key={c.nombre} value={c.nombre}>
+                      {c.nombre}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Campo>
+            <Campo
+              etiqueta="Hacia"
+              error={v.visible("cuentaDestino")}
+              ayuda={
+                cuentasDestinoPosibles.length === 0
+                  ? "No tenés otra cuenta en la misma moneda. Creá una desde Cuentas para poder transferir."
+                  : undefined
+              }
+            >
+              {(p) => (
+                <select
+                  {...p}
+                  className="input"
+                  value={form.cuentaDestino}
+                  onChange={(e) => campo("cuentaDestino", e.target.value)}
+                  onBlur={() => v.tocar("cuentaDestino")}
+                >
+                  <option value="" disabled>
+                    Elegí una cuenta
+                  </option>
+                  {cuentasDestinoPosibles.map((c) => (
+                    <option key={c.nombre} value={c.nombre}>
+                      {c.nombre}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Campo>
+          </div>
         )}
 
         <div className="fila-2">
@@ -309,7 +421,7 @@ export default function NuevoMovimientoDialog({
               />
             )}
           </Campo>
-          {tipo === "gasto" && (
+          {(tipo === "gasto" || esTransferencia) && (
             <Campo etiqueta="Hora" error={v.visible("hora")}>
               {(p) => (
                 <input
