@@ -19,6 +19,7 @@ import {
   leerMonto,
   normalizar,
 } from "./wa-texto.mjs";
+import { BOT, E, charlaSuelta, graciasReporte, menu, pedidoReporte, respuestaMenu, saludo } from "./wa-tarito.mjs";
 
 export const VENCE_CHARLA_MS = 30 * 60 * 1000;
 const URL_APP = process.env.URL || "https://tarosmoney.netlify.app";
@@ -37,14 +38,12 @@ export function fmtMonto(monto, moneda = "ARS") {
   return `${SIMBOLOS[moneda] || "$"}${texto}`;
 }
 
-export const AYUDA =
-  "Mandame tus gastos así:\n• café 2500\n• milanesa 8000 el viernes efectivo\n• uber 3.800 ayer a las 22\n• netflix usd 12\n\n" +
-  "Si me falta algo te pregunto, y antes de anotarlo te muestro cómo queda. Después lo confirmás en la app con un toque.";
+export const AYUDA = saludo();
 
 const SI = /^\s*(?:s[ií]+|sip|dale|ok|okey|oka|listo|joya|perfecto|anotalo|anot[aá]|confirmo|confirmar|de una|va|bueno|genial|👍|✅)\s*[!.]*\s*$/iu;
 const CANCELAR = /^\s*(?:no|nop|cancelar|cancel[aá]|cancela|olvidalo|olvid[aá]te|dej[aá]|dejalo|borrar|borr[aá]lo|nada)\s*[!.]*\s*$/iu;
 const SALTEAR = /^\s*(?:saltear|salte[aá]|siguiente|despu[eé]s|ninguna|ninguno|no s[eé]|sin categor[ií]a|sin cuenta|la elijo despu[eé]s|-)\s*[!.]*\s*$/iu;
-const SOLO_AYUDA = /^\s*(?:ayuda|help|\?+|c[oó]mo era)\s*[!.?]*\s*$/iu;
+const SOLO_AYUDA = /^\s*(?:ayuda|help|men[uú]|\?+|c[oó]mo era)\s*[!.?]*\s*$/iu;
 
 // ------------ Mensajes de salida ------------
 
@@ -114,7 +113,7 @@ function preguntaFecha() {
   return texto("¿Qué día fue? Escribí «hoy», «ayer», «el viernes» o «15/12». Si querés, sumá la hora: «ayer a las 21».");
 }
 
-function resumen(g, ahoraMs, ctx, intro = "¿Lo anoto así?") {
+function resumen(g, ahoraMs, ctx, intro = `¿Lo anoto así? ${E.brote}`) {
   const cuando = `${fechaLinda(g.fecha, ahoraMs)}${g.conHora ? ` · ${g.hora}` : " (sin hora, queda a las 12:00)"}`;
   const lineas = [`*${g.descripcion}* · ${fmtMonto(g.monto, g.moneda)}`];
   if (ctx.categorias.length) lineas.push(`🏷️ ${g.categoria || "Sin categoría"}`);
@@ -177,14 +176,14 @@ function gastoFinal(g) {
 function guardar(charla) {
   const g = charla.g;
   return {
-    mensajes: [texto(`Anotado ✓ ${lineaGasto(g)}\n\nConfirmalo en la app con un toque: ${LINK_REVISAR}`)],
+    mensajes: [texto(`¡Anotado! ${E.violeta} ${lineaGasto(g)}\n\nConfirmalo en la app con un toque: ${LINK_REVISAR}`)],
     charla: null,
     guardar: { id: charla.id, gastos: [gastoFinal(g)] },
   };
 }
 
 function cancelar() {
-  return { mensajes: [texto("Listo, no lo anoto. 👍")], charla: null };
+  return { mensajes: [texto(`Listo, no lo anoto ${E.mostaza}`)], charla: null };
 }
 
 function nuevaCharla(g, id) {
@@ -295,8 +294,16 @@ function porTexto(t, charla, idMsg, ahoraMs, ctx) {
   return { mensajes: [texto("No te entendí. Tocá un botón, o respondé «sí» para anotarlo o «no» para cancelar."), resumen(g, ahoraMs, ctx, "Así está:")] };
 }
 
+function empezarReporte(tipo, ahoraMs) {
+  return { mensajes: [texto(pedidoReporte(tipo))], charla: { paso: "reporte", tipo, vence: ahoraMs + VENCE_CHARLA_MS } };
+}
+
 function porBoton(id, charla, ahoraMs, ctx) {
-  if (!charla) return { mensajes: [texto("Ese botón ya venció (pasó más de media hora). Mandame el gasto de nuevo.")] };
+  if (id === "ayuda:error") return empezarReporte("error", ahoraMs);
+  if (id === "ayuda:sugerencia") return empezarReporte("sugerencia", ahoraMs);
+  const delMenu = respuestaMenu(id);
+  if (delMenu) return { mensajes: delMenu };
+  if (!charla || !charla.g) return { mensajes: [texto("Ese botón ya venció (pasó más de media hora). Mandame el gasto de nuevo.")] };
   const g = charla.g;
   if (id === "ok") return g.monto > 0 ? guardar(charla) : siguiente(charla, ahoraMs, ctx);
   if (id === "cancelar") return cancelar();
@@ -340,33 +347,49 @@ export function decidir({ texto: t = "", boton = "", ahoraMs = Date.now(), meta 
     ctx.categorias = [];
     ctx.cuentas = [];
   }
-  const vigente = charla && charla.g && charla.vence > ahoraMs ? charla : null;
+  const vigente = charla && (charla.g || charla.paso === "reporte") && charla.vence > ahoraMs ? charla : null;
   const limpiar = charla && !vigente ? { charla: null } : {};
 
   if (boton) return { ...limpiar, ...porBoton(boton, vigente, ahoraMs, ctx) };
 
   const escrito = String(t || "").trim();
+  if (vigente && vigente.paso === "reporte") {
+    if (CANCELAR.test(escrito)) return { mensajes: [texto(`Listo, no mando nada ${E.mostaza}`)], charla: null };
+    if (escrito.length < 3) return { mensajes: [texto("Contame un poco más, así se entiende 🙏")] };
+    return {
+      mensajes: [texto(graciasReporte(vigente.tipo))],
+      charla: null,
+      reporte: { tipo: vigente.tipo, mensaje: escrito.slice(0, 2000) },
+    };
+  }
   if (vigente) {
     if (CANCELAR.test(escrito)) return cancelar();
-    if (SOLO_AYUDA.test(escrito)) return { mensajes: [texto(AYUDA), ...siguiente(vigente, ahoraMs, ctx).mensajes] };
+    if (SOLO_AYUDA.test(escrito)) return { mensajes: [menu(), ...siguiente(vigente, ahoraMs, ctx).mensajes] };
     return porTexto(escrito, vigente, idMsg, ahoraMs, ctx);
   }
 
+  // Saludo, gracias, preguntas o reportes: no son gastos.
+  const suelta = charlaSuelta(escrito, { tieneMonto: !!leerMonto(escrito) });
+  if (suelta?.pedirReporte) return empezarReporte(suelta.pedirReporte, ahoraMs);
+  if (suelta) return { ...limpiar, mensajes: suelta.mensajes };
+
   const leido = leerMensaje(escrito, ahoraMs, ctx);
   const responder = (m) => ({ ...limpiar, mensajes: [texto(m)] });
-  if (leido.tipo === "ayuda" || leido.tipo === "vincular" || leido.tipo === "desvincular") return responder(AYUDA);
+  if (leido.tipo === "ayuda" || leido.tipo === "vincular" || leido.tipo === "desvincular") {
+    return { ...limpiar, mensajes: [texto(saludo()), menu()] };
+  }
   if (leido.tipo === "ingreso") return responder("Por ahora anoto solo gastos. Los ingresos cargalos en la app.");
-  if (leido.tipo === "sin_monto") return responder(`No encontré el monto. ${AYUDA}`);
+  if (leido.tipo === "sin_monto") return responder(`No encontré el monto 🤔 Escribilo con números, por ejemplo:\n• café 2500`);
 
   if (leido.tipo === "falta_monto") {
-    if (!conCharla) return responder(`No encontré el monto. ${AYUDA}`);
+    if (!conCharla) return responder(`No encontré el monto 🤔 Escribilo con números, por ejemplo:\n• café 2500`);
     return siguiente(nuevaCharla(leido.gasto, idMsg), ahoraMs, ctx);
   }
 
   // Varios de una (uno por línea) o un Apps Script viejo: se anotan directo.
   if (leido.gastos.length > 1 || !conCharla) {
     const listaTxt = leido.gastos.map((g) => `• ${fmtMonto(g.monto, g.moneda)} · ${g.descripcion}${g.categoria ? ` (${g.categoria})` : ""}`).join("\n");
-    const titulo = leido.gastos.length === 1 ? "Anotado ✓" : `Anoté ${leido.gastos.length} ✓`;
+    const titulo = leido.gastos.length === 1 ? `¡Anotado! ${E.violeta}` : `¡Anoté ${leido.gastos.length}! ${E.violeta}`;
     const aviso = leido.sinMonto
       ? `\n\n${leido.sinMonto === 1 ? "Una línea no tenía" : `${leido.sinMonto} líneas no tenían`} monto y la salteé.`
       : "";
@@ -382,5 +405,5 @@ export function decidir({ texto: t = "", boton = "", ahoraMs = Date.now(), meta 
 }
 
 export const TEXTO_COLA_LLENA = `Tenés muchos gastos esperando. Abrí la app para que entren y después seguí mandando.\n${LINK_REVISAR}`;
-export const TEXTO_ERROR = "Ahora no pude anotarlo. Probá de nuevo en un rato.";
-export const TEXTO_NO_VINCULADO = `¡Hola! Soy el bot de Taros Money. Para usarme, vinculá este WhatsApp desde la app: Configuración › Gastos › WhatsApp.\n${URL_APP}`;
+export const TEXTO_ERROR = "Uy, ahora no pude 😓 Probá de nuevo en un rato.";
+export const TEXTO_NO_VINCULADO = `¡Hola! Soy *${BOT}* ${E.brote}, el taro de Taros Money ${E.violeta}\n\nPara anotar tus gastos, primero conectá este WhatsApp desde la app: Configuración › Gastos › WhatsApp.\n${URL_APP}`;
