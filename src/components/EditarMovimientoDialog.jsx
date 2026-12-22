@@ -217,14 +217,19 @@ export default function EditarMovimientoDialog({ movimiento, tipo, categorias, c
               aria-hidden="true"
             />
             {deWhatsApp
-              ? "Lo mandaste por WhatsApp. Elegí la categoría y la cuenta, y confirmalo."
+              ? sugerencia?.categoria
+                ? "Lo mandaste por WhatsApp."
+                : "Lo mandaste por WhatsApp. Elegí la categoría y la cuenta, y confirmalo."
               : deCaptura
               ? "Salió de lo que subiste de Mercado Pago. Revisá el monto, elegí la categoría y la cuenta, y confirmalo."
               : sinMonto
               ? `Lo encontramos en un mail de ${movimiento.origenMail}, pero no decía el precio. Poné cuánto gastaste, elegí la categoría y la cuenta, y confirmalo.`
               : `Lo encontramos en un mail de ${movimiento.origenMail}. Revisá el monto, elegí la categoría y la cuenta, y confirmalo.`}
             {sinConfirmar && " Hasta que lo confirmes no se suma a tus gastos ni a tus saldos."}
-            {sugerencia?.categoria && ` Elegimos la categoría que usaste la última vez en ${movimiento.descripcion}.`}
+            {sugerencia?.categoria &&
+              (deWhatsApp
+                ? " Ya viene con la categoría y la cuenta que elegiste en WhatsApp."
+                : ` Elegimos la categoría que usaste la última vez en ${movimiento.descripcion}.`)}
           </p>
         )}
         {movimiento.pendiente && (
