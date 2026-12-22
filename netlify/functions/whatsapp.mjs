@@ -178,13 +178,17 @@ async function procesar(mensaje, phoneNumberId) {
   const ahoraMs = Number(mensaje.timestamp) * 1000 || Date.now();
   const boton = mensaje.type === "interactive" || mensaje.type === "button" ? botonElegido(mensaje) : "";
 
-  if (mensaje.type !== "text" && !boton) {
+  // Abrió el chat por primera vez (mensaje de bienvenida activado en Meta):
+  // se presenta antes de que escriba nada.
+  const bienvenida = mensaje.type === "request_welcome";
+
+  if (mensaje.type !== "text" && !boton && !bienvenida) {
     const queEs = mensaje.type === "audio" ? "audios" : mensaje.type === "image" ? "fotos" : "eso";
     await contestar(phoneNumberId, mensaje.from, `Por ahora solo leo texto, todavía no ${queEs}. Mandame algo como «café 2500».`);
     return;
   }
 
-  const textoMsg = boton ? "" : String(mensaje.text?.body || "");
+  const textoMsg = boton ? "" : bienvenida ? "hola" : String(mensaje.text?.body || "");
   // Vincular y desvincular no dependen de la charla.
   if (!boton) {
     const leido = leerMensaje(textoMsg, ahoraMs);

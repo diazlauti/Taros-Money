@@ -193,7 +193,16 @@ function corta(t, claves) {
 export function charlaSuelta(texto, { tieneMonto }) {
   const t = String(texto || "").trim();
   if (!t) return { mensajes: [{ tipo: "texto", texto: saludo() }, menu()] };
-  if (/^\s*\?+\s*$/.test(t) || corta(t, CLAVES_MENU)) return { mensajes: [menu()] };
+  if (/^\s*\?+\s*$/.test(t) || corta(t, CLAVES_MENU) || /^\/(?:ayuda|menu)\b/i.test(t)) return { mensajes: [menu()] };
+  // Comandos (escribiendo /) y los atajos que aparecen al abrir el chat.
+  if (/^\/gasto\b/i.test(t) || /^\s*(?:quiero\s+)?(?:anotar|cargar)\s+(?:un\s+)?gastos?\s*[.!]*\s*$/iu.test(t)) {
+    return { mensajes: [{ tipo: "texto", texto: TEXTOS_MENU["ayuda:gasto"] }] };
+  }
+  if (/^\/app\b/i.test(t) || /^\s*¿?\s*qu[eé]\s+m[aá]s\s+(?:hace|ten[eé]s|tiene|sab[eé]s)/iu.test(t)) {
+    return { mensajes: [{ tipo: "texto", texto: TEXTOS_MENU["ayuda:app"] }] };
+  }
+  if (/^\/error\b/i.test(t)) return { pedirReporte: "error" };
+  if (/^\/idea\b/i.test(t)) return { pedirReporte: "sugerencia" };
   if (tieneMonto) return null;
   if (esSaludo(t)) return { mensajes: [{ tipo: "texto", texto: saludo() }, menu()] };
   if (corta(t, CLAVES_GRACIAS)) return { mensajes: [{ tipo: "texto", texto: `¡De nada! ${E.violeta} Cuando gastes algo, mandámelo.` }] };
