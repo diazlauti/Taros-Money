@@ -3,11 +3,11 @@
 // se reutilizan ids: con eso se sabe cuáles ya leyó cada uno).
 export const NOVEDADES = [
   {
-    id: "2026-12-22-whatsapp-charla",
+    id: "2026-12-22-tarito",
     fecha: "2026-12-22",
     icono: "ph ph-whatsapp-logo",
-    titulo: "El bot de WhatsApp ahora pregunta",
-    texto: "Tiene número propio: +54 9 11 5113-1301. Entiende «ayer», «el viernes» o «15/12», adivina la categoría (milanesa → Comida) y la cuenta («efectivo», «mp»), te pregunta lo que falta y te muestra cómo queda antes de anotarlo.",
+    titulo: "Conocé a Tarito, tu asistente por WhatsApp",
+    texto: "Ya está disponible: escribile a Tarito al +54 9 11 5113-1301 «milanesa 8500 ayer» y te lo anota. Entiende fechas, adivina la categoría y la cuenta, y te pregunta lo que falta. Conectalo en Configuración › Gastos › WhatsApp. Muy pronto: audios y fotos de tickets.",
   },
   {
     id: "2026-12-10-elegir-varios",
