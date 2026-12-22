@@ -125,25 +125,87 @@ export function respuestaMenu(id) {
 
 // ------------ Charla suelta ------------
 
+// Para entender aunque esté mal escrito: "ola", "holaaa", "eror", "sujerencia".
+// Se comparan las palabras sin tildes, sin letras repetidas y sin la h del
+// principio, y se aceptan 1 o 2 letras de diferencia según el largo.
+function plano(palabra) {
+  return normalizar(palabra).replace(/(.)\1+/g, "$1").replace(/^h/, "");
+}
+
+function distancia(a, b) {
+  const fila = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let anterior = fila[0];
+    fila[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const guardado = fila[j];
+      fila[j] = Math.min(fila[j] + 1, fila[j - 1] + 1, anterior + (a[i - 1] === b[j - 1] ? 0 : 1));
+      anterior = guardado;
+    }
+  }
+  return fila[b.length];
+}
+
+// Palabras comunes que se parecen a una clave pero no quieren decir eso.
+const NO_SON = new Set(["mejor", "mejores", "ida", "idem", "terror", "era", "eras"].map(plano));
+
+function parecida(palabra, clave) {
+  const a = plano(palabra);
+  const b = plano(clave);
+  if (a === b) return true;
+  if (NO_SON.has(a) && a !== b) return false;
+  const margen = b.length >= 7 ? 2 : b.length >= 4 ? 1 : 0;
+  return margen > 0 && Math.abs(a.length - b.length) <= margen && distancia(a, b) <= margen;
+}
+
+function palabras(texto) {
+  return normalizar(texto).split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+function dice(texto, claves) {
+  return palabras(texto).some((p) => claves.some((c) => parecida(p, c)));
+}
+
+const SALUDOS = ["hola", "holis", "holi", "buenas", "buen", "dia", "tardes", "noches", "hey", "alo", "que", "tal", "onda", "como", "andas", "estas", "tarito", "bot", "hi", "hello"];
+const CLAVES_SALUDO = ["hola", "holis", "holi", "buenas", "hey", "hello", "alo", "onda", "andas", "tal"];
+const CLAVES_GRACIAS = ["gracias", "graciass", "grax", "genio", "crack", "capo", "idolo", "buenisimo", "excelente", "joya", "perfecto", "barbaro"];
+const CLAVES_CHAU = ["chau", "chao", "adios", "bye"];
+const CLAVES_MENU = ["menu", "ayuda", "ayudame", "opciones", "help"];
+const CLAVES_ERROR = ["error", "errores", "falla", "fallo", "bug", "problema", "problemas", "roto", "rompio", "traba", "trabado", "cuelga", "reportar"];
+const CLAVES_IDEA = ["sugerencia", "sugerencias", "sugerir", "sugiero", "idea", "ideas", "propuesta", "recomendacion", "agreguen", "estaria"];
+const NO_ANDA = /(?<!\p{L})no\s+(?:me\s+)?(?:anda|funciona|carga|deja|abre|aparece|llega)(?!\p{L})/iu;
+
 const ES_PREGUNTA = /\?\s*$|^\s*¿|^\s*(?:qu[eé]|c[oó]mo|por\s*qu[eé]|d[oó]nde|cu[aá]ndo|cu[aá]l|puedo|se puede|hay|sab[eé]s|ten[eé]s)\b/iu;
-const GRACIAS = /^\s*(?:gracias|grax|graciass+|mil gracias|genio|crack|capo|ídolo|idolo|buen[ií]simo|excelente|joya|de diez|10\/10)\s*[!.👍💜🙌]*\s*$/iu;
-const CHAU = /^\s*(?:chau|chao|adi[oó]s|nos vemos|hasta luego|bye)\s*[!.👋]*\s*$/iu;
-const MENU = /^\s*(?:men[uú]|opciones|ayuda|help|\?+)\s*[!.?]*\s*$/iu;
-const QUIERO_ERROR = /(?<!\p{L})(?:error|errores|bug|falla|fall[oó]|no anda|no funciona|se rompi[oó]|reportar|un problema)(?!\p{L})/iu;
-const QUIERO_IDEA = /(?<!\p{L})(?:sugerencia|sugerir|sugiero|una idea|tengo una idea|estar[ií]a bueno|mejora|propuesta)(?!\p{L})/iu;
+
+// Un saludo corto ("ola", "buenas tardes", "hola tarito, todo bien?").
+function esSaludo(t) {
+  const ps = palabras(t);
+  return ps.length > 0 && ps.length <= 5 && ps.some((p) => CLAVES_SALUDO.some((c) => parecida(p, c))) && ps.every((p) => SALUDOS.some((c) => parecida(p, c)) || p.length <= 4);
+}
+
+function corta(t, claves) {
+  const ps = palabras(t);
+  return ps.length > 0 && ps.length <= 3 && ps.some((p) => claves.some((c) => parecida(p, c)));
+}
 
 // Mensajes que no son gastos: saludo, gracias, preguntas, reportes.
-// Devuelve { mensajes, reporte? } o null si parece un gasto.
+// Devuelve { mensajes } o { pedirReporte } o null si puede ser un gasto.
 export function charlaSuelta(texto, { tieneMonto }) {
   const t = String(texto || "").trim();
   if (!t) return { mensajes: [{ tipo: "texto", texto: saludo() }, menu()] };
-  if (MENU.test(t)) return { mensajes: [menu()] };
-  if (GRACIAS.test(t)) return { mensajes: [{ tipo: "texto", texto: `¡De nada! ${E.violeta} Cuando gastes algo, mandámelo.` }] };
-  if (CHAU.test(t)) return { mensajes: [{ tipo: "texto", texto: `¡Nos vemos! ${E.brote} Acá estoy cuando me necesites.` }] };
+  if (/^\s*\?+\s*$/.test(t) || corta(t, CLAVES_MENU)) return { mensajes: [menu()] };
   if (tieneMonto) return null;
+  if (esSaludo(t)) return { mensajes: [{ tipo: "texto", texto: saludo() }, menu()] };
+  if (corta(t, CLAVES_GRACIAS)) return { mensajes: [{ tipo: "texto", texto: `¡De nada! ${E.violeta} Cuando gastes algo, mandámelo.` }] };
+  if (corta(t, CLAVES_CHAU)) return { mensajes: [{ tipo: "texto", texto: `¡Nos vemos! ${E.brote} Acá estoy cuando me necesites.` }] };
 
-  if (QUIERO_ERROR.test(t)) return { pedirReporte: "error" };
-  if (QUIERO_IDEA.test(t)) return { pedirReporte: "sugerencia" };
+  const quiereError = NO_ANDA.test(t) || dice(t, CLAVES_ERROR);
+  const quiereIdea = dice(t, CLAVES_IDEA);
+  // Mensaje corto ("tengo un error", "una sugerencia"): se pide que lo cuente.
+  // Largo: ya es el reporte, se pregunta si lo manda así.
+  const largo = palabras(t).length > 6;
+  if (quiereError && !quiereIdea) return largo ? { dudaReporte: "error" } : { pedirReporte: "error" };
+  if (quiereIdea) return largo ? { dudaReporte: "sugerencia" } : { pedirReporte: "sugerencia" };
 
   if (ES_PREGUNTA.test(t)) {
     const n = normalizar(t);
@@ -156,6 +218,25 @@ export function charlaSuelta(texto, { tieneMonto }) {
     };
   }
   return null;
+}
+
+// Cuando no está claro qué quiso: ¿era un gasto, un error o una idea?
+export function preguntaQueEra(texto, sugerido) {
+  const intro =
+    sugerido === "error"
+      ? "¿Querés que le mande esto como error a quien hace la app?"
+      : sugerido === "sugerencia"
+        ? "¿Querés que le mande esto como idea a quien hace la app?"
+        : "No te entendí del todo 🤔 ¿Qué era?";
+  return {
+    tipo: "botones",
+    texto: `${intro}\n\n«${texto.length > 120 ? `${texto.slice(0, 119)}…` : texto}»`,
+    botones: [
+      { id: "duda:error", titulo: "Es un error" },
+      { id: "duda:sugerencia", titulo: "Es una idea" },
+      { id: "duda:gasto", titulo: "Era un gasto" },
+    ],
+  };
 }
 
 export function pedidoReporte(tipo) {

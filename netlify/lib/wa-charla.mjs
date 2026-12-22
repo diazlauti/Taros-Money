@@ -7,6 +7,7 @@
 // a los 30 minutos.
 import {
   DESCRIPCION_VACIA,
+  adivinarCategoria,
   buscarCategoriaEnTexto,
   buscarCuentaEnTexto,
   elegirCategoria,
@@ -19,7 +20,11 @@ import {
   leerMonto,
   normalizar,
 } from "./wa-texto.mjs";
-import { BOT, E, charlaSuelta, graciasReporte, menu, pedidoReporte, respuestaMenu, saludo } from "./wa-tarito.mjs";
+import { BOT, E, charlaSuelta, graciasReporte, menu, pedidoReporte, preguntaQueEra, respuestaMenu, saludo } from "./wa-tarito.mjs";
+
+// Para saber si una descripción "suena a gasto" aunque la persona no tenga
+// esa categoría: un nombre de cada rubro.
+const RUBROS_TODOS = ["comida", "super", "transporte", "servicios", "suscripciones", "salud", "deporte", "entretenimiento", "ropa", "hogar", "educacion", "regalos", "mascotas", "compras"];
 
 export const VENCE_CHARLA_MS = 30 * 60 * 1000;
 const URL_APP = process.env.URL || "https://tarosmoney.netlify.app";
@@ -233,6 +238,8 @@ function porTexto(t, charla, idMsg, ahoraMs, ctx) {
   if (charla.paso === "monto") {
     const fh = leerFechaHora(t, ahoraMs);
     const m = leerMonto(fh.resto);
+    // Algo largo y sin número es otra cosa: se lee como un mensaje nuevo.
+    if (!m && t.split(/\s+/).length > 3) return { charla: null, ...sinCharla(t, idMsg, ahoraMs, ctx, true) };
     if (!m) return { mensajes: [texto("No entendí cuánto fue. Escribí solo el número, por ejemplo 2500 (o «cancelar»).")] };
     const conFecha = fh.fecha || fh.hora ? actualizarFecha(g, fh, ahoraMs) : g;
     return siguiente({ ...charla, g: { ...conFecha, monto: m.monto, moneda: m.moneda !== "ARS" ? m.moneda : g.moneda } }, ahoraMs, ctx);
@@ -299,6 +306,21 @@ function empezarReporte(tipo, ahoraMs) {
 }
 
 function porBoton(id, charla, ahoraMs, ctx) {
+  // "¿Qué era?": lo que escribió se manda como error o idea, o se sigue como gasto.
+  if (id === "duda:error" || id === "duda:sugerencia") {
+    const tipo = id === "duda:error" ? "error" : "sugerencia";
+    if (charla?.paso === "duda" && charla.texto) {
+      return { mensajes: [texto(graciasReporte(tipo))], charla: null, reporte: { tipo, mensaje: charla.texto } };
+    }
+    return empezarReporte(tipo, ahoraMs);
+  }
+  if (id === "duda:gasto") {
+    if (charla?.paso === "duda" && charla.g) {
+      const g = { ...charla.g, monto: null };
+      return siguiente({ ...nuevaCharla(g, charla.id), g }, ahoraMs, ctx);
+    }
+    return { mensajes: [texto(`¡Dale! Mandámelo con el monto, por ejemplo «café 2500» ${E.brote}`)], charla: null };
+  }
   if (id === "ayuda:error") return empezarReporte("error", ahoraMs);
   if (id === "ayuda:sugerencia") return empezarReporte("sugerencia", ahoraMs);
   const delMenu = respuestaMenu(id);
@@ -347,19 +369,28 @@ export function decidir({ texto: t = "", boton = "", ahoraMs = Date.now(), meta 
     ctx.categorias = [];
     ctx.cuentas = [];
   }
-  const vigente = charla && (charla.g || charla.paso === "reporte") && charla.vence > ahoraMs ? charla : null;
+  // "¿Qué era?" solo espera un botón: si escribe otra cosa, se arranca de cero.
+  const vigente =
+    charla && charla.paso !== "duda" && (charla.g || charla.paso === "reporte") && charla.vence > ahoraMs ? charla : null;
   const limpiar = charla && !vigente ? { charla: null } : {};
 
-  if (boton) return { ...limpiar, ...porBoton(boton, vigente, ahoraMs, ctx) };
+  if (boton) {
+    const conDuda = charla?.paso === "duda" && charla.vence > ahoraMs ? charla : null;
+    return { ...limpiar, ...porBoton(boton, vigente || conDuda, ahoraMs, ctx) };
+  }
 
   const escrito = String(t || "").trim();
   if (vigente && vigente.paso === "reporte") {
     if (CANCELAR.test(escrito)) return { mensajes: [texto(`Listo, no mando nada ${E.mostaza}`)], charla: null };
     if (escrito.length < 3) return { mensajes: [texto("Contame un poco más, así se entiende 🙏")] };
+    // "tengo una idea" cuando le había pedido el error: cambia de tipo.
+    const otro = charlaSuelta(escrito, { tieneMonto: false });
+    if (otro?.pedirReporte) return empezarReporte(otro.pedirReporte, ahoraMs);
+    const tipo = otro?.dudaReporte || vigente.tipo;
     return {
-      mensajes: [texto(graciasReporte(vigente.tipo))],
+      mensajes: [texto(graciasReporte(tipo))],
       charla: null,
-      reporte: { tipo: vigente.tipo, mensaje: escrito.slice(0, 2000) },
+      reporte: { tipo, mensaje: escrito.slice(0, 2000) },
     };
   }
   if (vigente) {
@@ -368,22 +399,42 @@ export function decidir({ texto: t = "", boton = "", ahoraMs = Date.now(), meta 
     return porTexto(escrito, vigente, idMsg, ahoraMs, ctx);
   }
 
+  // Sin charla en curso (o la anterior se descarta).
+  return { ...(charla ? { charla: null } : {}), ...sinCharla(escrito, idMsg, ahoraMs, ctx, conCharla) };
+}
+
+// Un mensaje sin nada pendiente: saludo, pregunta, reporte o gasto nuevo.
+function sinCharla(escrito, idMsg, ahoraMs, ctx, conCharla) {
+  if (CANCELAR.test(escrito)) return { mensajes: [texto(`No había nada para cancelar ${E.mostaza}`)] };
   // Saludo, gracias, preguntas o reportes: no son gastos.
   const suelta = charlaSuelta(escrito, { tieneMonto: !!leerMonto(escrito) });
   if (suelta?.pedirReporte) return empezarReporte(suelta.pedirReporte, ahoraMs);
-  if (suelta) return { ...limpiar, mensajes: suelta.mensajes };
+  if (suelta?.dudaReporte) {
+    return {
+      mensajes: [preguntaQueEra(escrito, suelta.dudaReporte)],
+      charla: { paso: "duda", texto: escrito.slice(0, 2000), vence: ahoraMs + VENCE_CHARLA_MS },
+    };
+  }
+  if (suelta) return { mensajes: suelta.mensajes };
 
   const leido = leerMensaje(escrito, ahoraMs, ctx);
-  const responder = (m) => ({ ...limpiar, mensajes: [texto(m)] });
+  const responder = (m) => ({ mensajes: [texto(m)] });
   if (leido.tipo === "ayuda" || leido.tipo === "vincular" || leido.tipo === "desvincular") {
-    return { ...limpiar, mensajes: [texto(saludo()), menu()] };
+    return { mensajes: [texto(saludo()), menu()] };
   }
   if (leido.tipo === "ingreso") return responder("Por ahora anoto solo gastos. Los ingresos cargalos en la app.");
   if (leido.tipo === "sin_monto") return responder(`No encontré el monto 🤔 Escribilo con números, por ejemplo:\n• café 2500`);
 
   if (leido.tipo === "falta_monto") {
     if (!conCharla) return responder(`No encontré el monto 🤔 Escribilo con números, por ejemplo:\n• café 2500`);
-    return siguiente(nuevaCharla(leido.gasto, idMsg), ahoraMs, ctx);
+    // "milanesa" o "uber al centro" parecen gastos: se pregunta cuánto. Algo
+    // más largo y sin rubro conocido puede ser otra cosa: se pregunta qué era.
+    const pareceGasto = !!adivinarCategoria(leido.gasto.descripcion, RUBROS_TODOS) || escrito.split(/\s+/).length <= 3;
+    if (pareceGasto) return siguiente(nuevaCharla(leido.gasto, idMsg), ahoraMs, ctx);
+    return {
+      mensajes: [preguntaQueEra(escrito)],
+      charla: { paso: "duda", texto: escrito.slice(0, 2000), g: leido.gasto, id: idMsg, vence: ahoraMs + VENCE_CHARLA_MS },
+    };
   }
 
   // Varios de una (uno por línea) o un Apps Script viejo: se anotan directo.
@@ -395,7 +446,6 @@ export function decidir({ texto: t = "", boton = "", ahoraMs = Date.now(), meta 
       : "";
     const confirmar = leido.gastos.length === 1 ? "Confirmalo" : "Confirmalos";
     return {
-      ...limpiar,
       mensajes: [texto(`${titulo}\n${listaTxt}${aviso}\n\n${confirmar} en la app: ${LINK_REVISAR}`)],
       guardar: { id: idMsg, gastos: leido.gastos.map(gastoFinal) },
     };
