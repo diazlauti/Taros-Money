@@ -154,7 +154,7 @@ function parecida(palabra, clave) {
   const b = plano(clave);
   if (a === b) return true;
   if (NO_SON.has(a) && a !== b) return false;
-  const margen = b.length >= 7 ? 2 : b.length >= 4 ? 1 : 0;
+  const margen = b.length >= 9 ? 2 : b.length >= 5 ? 1 : 0;
   return margen > 0 && Math.abs(a.length - b.length) <= margen && distancia(a, b) <= margen;
 }
 
@@ -166,8 +166,8 @@ function dice(texto, claves) {
   return palabras(texto).some((p) => claves.some((c) => parecida(p, c)));
 }
 
-const SALUDOS = ["hola", "holis", "holi", "buenas", "buen", "dia", "tardes", "noches", "hey", "alo", "que", "tal", "onda", "como", "andas", "estas", "tarito", "bot", "hi", "hello"];
-const CLAVES_SALUDO = ["hola", "holis", "holi", "buenas", "hey", "hello", "alo", "onda", "andas", "tal"];
+const SALUDOS = ["todo", "bien", "va", "hola", "holis", "holi", "buenas", "buen", "dia", "tardes", "noches", "hey", "alo", "que", "tal", "onda", "como", "andas", "estas", "tarito", "bot", "hi", "hello"];
+const CLAVES_SALUDO = ["hola", "holis", "holi", "buenas", "hey", "hello", "alo", "onda", "andas", "tal", "bien", "va"];
 const CLAVES_GRACIAS = ["gracias", "graciass", "grax", "genio", "crack", "capo", "idolo", "buenisimo", "excelente", "joya", "perfecto", "barbaro"];
 const CLAVES_CHAU = ["chau", "chao", "adios", "bye"];
 const CLAVES_MENU = ["menu", "ayuda", "ayudame", "opciones", "help"];
