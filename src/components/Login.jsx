@@ -10,9 +10,9 @@ import ListaEsperaDialog from "./ListaEsperaDialog";
 
 const FUNCIONES = [
   {
-    icono: "ph ph-lightning",
-    titulo: "Anotá en segundos",
-    texto: "Un gasto o un ingreso, con monto, categoría y cuenta. Sin vueltas.",
+    icono: "ph ph-envelope-simple-open",
+    titulo: "Gastos que salen de tu Gmail",
+    texto: "Lee los mails de tus compras (como los de Mercado Pago) y te arma el gasto. Vos solo lo confirmás.",
   },
   {
     icono: "ph ph-chart-pie-slice",
@@ -43,14 +43,14 @@ const FUNCIONES = [
 
 const OTROS_PROYECTOS = [
   {
-    nombre: "TaroFits",
-    icono: "ph ph-barbell",
+    nombre: "Taros Fits",
+    logo: "/logos/taros-fits.png",
     texto: "Tus rutinas de gimnasio o de calistenia en casa, con la técnica de cada ejercicio, historial, progreso y cronómetro.",
     url: "https://tarosfit.netlify.app",
   },
   {
-    nombre: "Taro's Tools",
-    icono: "ph ph-toolbox",
+    nombre: "Taros Tools",
+    logo: "/logos/taros-tools.png",
     texto: "Herramientas online que siempre necesitás: comprimir imágenes, traducir, generar un QR y más. Sin virus, sin drama.",
     url: "https://tarotools.is-a.dev",
   },
@@ -298,16 +298,16 @@ export default function Login({ onSuccess, recordada = null }) {
             Todo lo que necesitás para ordenarte, nada más
           </h2>
           <div className="card landing-destacado">
-            <span className="landing-icono landing-icono--grande">
-              <i className="ph ph-envelope-simple-open" aria-hidden="true" />
-            </span>
+            <img className="landing-tarito" src="/tarito.png" alt="" width="120" height="120" />
             <div>
               <p className="landing-etiqueta landing-etiqueta--violeta">Lo más nuevo</p>
-              <h3 className="landing-destacado-titulo">Tus gastos salen solos de tu Gmail</h3>
+              <h3 className="landing-destacado-titulo">Conocé a Tarito: anotá tus gastos por WhatsApp</h3>
               <p className="landing-texto">
-                Si querés, Taros Money lee los mails de tus compras (por ejemplo, los de Mercado Pago) y te arma el gasto
-                con monto, comercio y categoría. Vos solo lo revisás y lo confirmás. Y va aprendiendo: la próxima vez que
-                compres en el mismo lugar, ya sabe dónde va.
+                Tarito es el asistente de Taros Money. Le escribís «milanesa 8500 ayer» como a un amigo y él entiende la
+                fecha, adivina la categoría y la cuenta, te pregunta lo que falta y te lo deja listo en la app.
+              </p>
+              <p className="landing-texto landing-texto--dim">
+                <i className="ph ph-sparkle" aria-hidden="true" /> Muy pronto: mandarle audios y fotos de tickets.
               </p>
             </div>
           </div>
@@ -420,12 +420,10 @@ export default function Login({ onSuccess, recordada = null }) {
             Si te gustó Taros Money, probá estos
           </h2>
           <ul className="landing-proyectos">
-            {OTROS_PROYECTOS.map((p, i) => (
+            {OTROS_PROYECTOS.map((p) => (
               <li key={p.nombre}>
                 <a className="card landing-proyecto" href={p.url} target="_blank" rel="noopener noreferrer">
-                  <span className={"landing-icono" + (i % 2 ? "" : " landing-icono--violeta")}>
-                    <i className={p.icono} aria-hidden="true" />
-                  </span>
+                  <img className="landing-proyecto-logo" src={p.logo} alt="" width="48" height="48" loading="lazy" />
                   <span className="landing-proyecto-texto">
                     <span className="card-title">{p.nombre}</span>
                     <span className="landing-texto--dim">{p.texto}</span>

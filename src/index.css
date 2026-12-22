@@ -101,6 +101,8 @@
 --logo: 96px;
 --icono-circulo: 40px;
 --tour-icono: 48px;
+--landing-tarito: 120px;
+--landing-logo-app: 48px;
 --tour-max: 360px;
 --punto: 8px;
 --insignia: 18px;
@@ -2928,6 +2930,19 @@ transition: transform var(--dur-base) var(--ease-bounce), box-shadow var(--dur-b
 .landing-proyecto:hover {
 transform: translate(calc(-1 * var(--border)), calc(-1 * var(--border)));
 box-shadow: var(--shadow-md);
+}
+
+.landing-proyecto-logo {
+flex: none;
+width: var(--landing-logo-app);
+height: var(--landing-logo-app);
+}
+
+.landing-tarito {
+flex: none;
+align-self: center;
+width: var(--landing-tarito);
+height: var(--landing-tarito);
 }
 
 .landing-proyecto-texto {
