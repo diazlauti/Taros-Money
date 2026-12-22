@@ -18,7 +18,8 @@
 //   WA_SECRET        clave larga inventada, la misma que en el Apps Script
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { leerMensaje } from "../lib/wa-texto.mjs";
-import { AYUDA, TEXTO_COLA_LLENA, TEXTO_ERROR, TEXTO_NO_VINCULADO, decidir } from "../lib/wa-charla.mjs";
+import { textoVinculado } from "../lib/wa-tarito.mjs";
+import { TEXTO_COLA_LLENA, TEXTO_ERROR, TEXTO_NO_VINCULADO, decidir } from "../lib/wa-charla.mjs";
 
 export { leerGasto, leerMensaje, leerNumero, leerFechaHora } from "../lib/wa-texto.mjs";
 export { decidir, fmtMonto } from "../lib/wa-charla.mjs";
@@ -140,6 +141,32 @@ async function contestar(phoneNumberId, para, mensajes) {
   }
 }
 
+// Errores y sugerencias van al mismo formulario de Netlify que usa la app
+// («sugerencias»), que le manda un mail a quien hace la app.
+async function mandarReporte(reporte, fin) {
+  const datos = new URLSearchParams({
+    "form-name": "sugerencias",
+    tipo: reporte.tipo === "error" ? "Error" : "Sugerencia",
+    mensaje: reporte.mensaje,
+    cuenta: `WhatsApp (termina en ${fin})`,
+    pantalla: "Bot de WhatsApp",
+    dispositivo: "WhatsApp",
+  });
+  try {
+    const res = await fetch(`${process.env.URL || "https://tarosmoney.netlify.app"}/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: datos.toString(),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) console.error("No pude mandar el reporte:", res.status);
+    return res.ok;
+  } catch (err) {
+    console.error("No pude mandar el reporte:", err?.message || err);
+    return false;
+  }
+}
+
 // Lo que tocó en un botón o en una lista.
 function botonElegido(mensaje) {
   const i = mensaje.interactive || {};
@@ -151,13 +178,17 @@ async function procesar(mensaje, phoneNumberId) {
   const ahoraMs = Number(mensaje.timestamp) * 1000 || Date.now();
   const boton = mensaje.type === "interactive" || mensaje.type === "button" ? botonElegido(mensaje) : "";
 
-  if (mensaje.type !== "text" && !boton) {
+  // Abrió el chat por primera vez (mensaje de bienvenida activado en Meta):
+  // se presenta antes de que escriba nada.
+  const bienvenida = mensaje.type === "request_welcome";
+
+  if (mensaje.type !== "text" && !boton && !bienvenida) {
     const queEs = mensaje.type === "audio" ? "audios" : mensaje.type === "image" ? "fotos" : "eso";
     await contestar(phoneNumberId, mensaje.from, `Por ahora solo leo texto, todavía no ${queEs}. Mandame algo como «café 2500».`);
     return;
   }
 
-  const textoMsg = boton ? "" : String(mensaje.text?.body || "");
+  const textoMsg = boton ? "" : bienvenida ? "hola" : String(mensaje.text?.body || "");
   // Vincular y desvincular no dependen de la charla.
   if (!boton) {
     const leido = leerMensaje(textoMsg, ahoraMs);
@@ -165,7 +196,7 @@ async function procesar(mensaje, phoneNumberId) {
       const r = await pedirAlScript({ accion: "vincular", tel, fin: String(mensaje.from).slice(-4), codigo: leido.codigo });
       const respuesta =
         r.estado === "vinculado"
-          ? `¡Listo, quedó vinculado! 🎉\n\n${AYUDA}`
+          ? textoVinculado()
           : r.estado === "error"
             ? TEXTO_ERROR
             : "Ese código no sirve o ya venció. Pedí uno nuevo en la app: Configuración › Gastos › WhatsApp.";
@@ -201,6 +232,10 @@ async function procesar(mensaje, phoneNumberId) {
     conCharla: Number(estado.v) >= 2,
   });
 
+  if (res.reporte) {
+    const ok = await mandarReporte(res.reporte, String(mensaje.from).slice(-4));
+    if (!ok) return contestar(phoneNumberId, mensaje.from, TEXTO_ERROR);
+  }
   if (res.guardar) {
     const r = await pedirAlScript({
       accion: "gastos",
