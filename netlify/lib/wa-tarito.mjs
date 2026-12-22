@@ -36,6 +36,7 @@ export function menu(intro = `¿En qué te doy una mano? ${E.mostaza}`) {
       { id: "ayuda:gasto", titulo: "Anotar un gasto", descripcion: "Cómo escribirlo para que lo entienda" },
       { id: "ayuda:entiendo", titulo: "Qué entiendo", descripcion: "Fechas, monedas, cuentas y categorías" },
       { id: "ayuda:app", titulo: "Qué más hace la app", descripcion: "Mails, tickets, servicios, metas…" },
+      { id: "ayuda:taros", titulo: "Los otros Taros", descripcion: "Taros Fits (gimnasio) y Taros Tools" },
       { id: "ayuda:faq", titulo: "Preguntas frecuentes", descripcion: "Confirmar, seguridad, ingresos…" },
       { id: "ayuda:error", titulo: "Reportar un error", descripcion: "Le llega directo a quien hace la app" },
       { id: "ayuda:sugerencia", titulo: "Mandar una sugerencia", descripcion: "Ideas para mejorar Taros Money" },
@@ -62,7 +63,15 @@ const TEXTOS_MENU = {
     "🎯 *Metas:* para ahorrar de a poco.\n" +
     "📊 *Reportes:* en qué se te fue la plata este mes.\n" +
     "🔔 *Avisos:* te llegan aunque tengas la app cerrada.\n\n" +
-    `Entrá y chusmeá: ${URL_APP}`,
+    `Entrá y chusmeá: ${URL_APP}\n\n` +
+    "¿Sabías que Taros Money tiene hermanas? Escribime «otros Taros» y te cuento 👀",
+  "ayuda:taros":
+    `¡Somos una familia! ${E.violeta} Además de Taros Money están:\n\n` +
+    "🏋️ *Taros Fits:* tus rutinas de gimnasio o de calistenia en casa, con la técnica de cada ejercicio, historial, progreso y cronómetro.\n" +
+    "https://tarosfit.netlify.app\n\n" +
+    "🧰 *Taros Tools:* herramientas online que siempre necesitás: comprimir imágenes, traducir, generar un QR y más. Sin virus, sin drama.\n" +
+    "https://tarotools.is-a.dev\n\n" +
+    `Las hace la misma persona que Taros Money. ¡Probalas! ${E.mostaza}`,
 };
 
 // ------------ Preguntas frecuentes ------------
@@ -188,6 +197,10 @@ function corta(t, claves) {
   return ps.length > 0 && ps.length <= 3 && ps.some((p) => claves.some((c) => parecida(p, c)));
 }
 
+// "otros taros", "qué otras apps hay", "taros fits", "taro tools", "tarofits"…
+const OTROS_TAROS =
+  /\b(?:otr[oa]s?\s+(?:taros?|apps?|aplicaciones?|proyectos?)|taro[t']?s?\s*(?:fits?|feeds?|tools?)|(?:hay|tenes|tiene)\s+mas\s+(?:taros?|apps?|aplicaciones?)|familia\s+taros?)\b/;
+
 // Mensajes que no son gastos: saludo, gracias, preguntas, reportes.
 // Devuelve { mensajes } o { pedirReporte } o null si puede ser un gasto.
 export function charlaSuelta(texto, { tieneMonto }) {
@@ -203,7 +216,9 @@ export function charlaSuelta(texto, { tieneMonto }) {
   }
   if (/^\/error\b/i.test(t)) return { pedirReporte: "error" };
   if (/^\/idea\b/i.test(t)) return { pedirReporte: "sugerencia" };
+  if (/^\/taros\b/i.test(t)) return { mensajes: [{ tipo: "texto", texto: TEXTOS_MENU["ayuda:taros"] }] };
   if (tieneMonto) return null;
+  if (OTROS_TAROS.test(normalizar(t))) return { mensajes: [{ tipo: "texto", texto: TEXTOS_MENU["ayuda:taros"] }] };
   if (esSaludo(t)) return { mensajes: [{ tipo: "texto", texto: saludo() }, menu()] };
   if (corta(t, CLAVES_GRACIAS)) return { mensajes: [{ tipo: "texto", texto: `¡De nada! ${E.violeta} Cuando gastes algo, mandámelo.` }] };
   if (corta(t, CLAVES_CHAU)) return { mensajes: [{ tipo: "texto", texto: `¡Nos vemos! ${E.brote} Acá estoy cuando me necesites.` }] };
