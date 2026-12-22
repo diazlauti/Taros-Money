@@ -1,11 +1,14 @@
-// Bot de WhatsApp: le mandás "café 2500" y lo anota en tu bandeja para
-// confirmar (como los gastos de los mails). Fase 1: solo texto.
+// Bot de WhatsApp: le mandás "milanesa 2500 el viernes" y lo anota en tu
+// bandeja para confirmar (como los gastos de los mails). Si le falta algo
+// (monto, categoría, cuenta) lo pregunta con botones, y antes de anotar
+// muestra un resumen.
 //
 // Sin librerías: solo fetch y crypto de Node. Meta llama a esta función con
-// cada mensaje (webhook). Acá se lee el texto, se le pasa al Apps Script (que
-// guarda el gasto en la fila de espera de esa persona) y se contesta por
-// WhatsApp. El número de teléfono nunca llega al Apps Script: va una huella
-// (hash) que no se puede dar vuelta.
+// cada mensaje (webhook). Acá se lee el texto (netlify/lib/wa-texto.mjs), se
+// decide qué contestar (netlify/lib/wa-charla.mjs), se le pasa al Apps Script
+// (que guarda la charla y el gasto en la fila de espera de esa persona) y se
+// contesta por WhatsApp. El número de teléfono nunca llega al Apps Script: va
+// una huella (hash) que no se puede dar vuelta.
 //
 // Variables de entorno en Netlify:
 //   WA_VERIFY_TOKEN  la palabra que se pone en Meta al configurar el webhook
@@ -14,196 +17,13 @@
 //   WA_SCRIPT_URL    URL de la implementación "Aplicación web" del Apps Script
 //   WA_SECRET        clave larga inventada, la misma que en el Apps Script
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { leerMensaje } from "../lib/wa-texto.mjs";
+import { AYUDA, TEXTO_COLA_LLENA, TEXTO_ERROR, TEXTO_NO_VINCULADO, decidir } from "../lib/wa-charla.mjs";
+
+export { leerGasto, leerMensaje, leerNumero, leerFechaHora } from "../lib/wa-texto.mjs";
+export { decidir, fmtMonto } from "../lib/wa-charla.mjs";
 
 const GRAPH = "https://graph.facebook.com/v23.0";
-const MAX_TEXTO = 500;
-const MAX_LINEAS = 10;
-const MAX_MONTO = 1e10;
-// Argentina no cambia la hora en verano: siempre UTC-3.
-const DESFASE_AR_MS = -3 * 60 * 60 * 1000;
-
-// ------------ Leer el texto ------------
-
-const MONEDAS = [
-  [/^(?:usd|u\$s|us\$|u\$d|d[oó]lar(?:es)?|dolar(?:es)?|verdes?)$/i, "USD"],
-  [/^(?:eur|euros?|€)$/i, "EUR"],
-  [/^(?:brl|reales?|r\$)$/i, "BRL"],
-  [/^(?:clp)$/i, "CLP"],
-  [/^(?:ars|pesos?|mangos?)$/i, "ARS"],
-];
-
-const NUMERO = /(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s*(k|mil|lucas?)?(?![\d\p{L}])/giu;
-
-// "2.500" y "2,500" son dos mil quinientos; "2,5" y "2.50" llevan decimales;
-// "2.500,50" (o "2,500.50") tiene los dos.
-export function leerNumero(texto) {
-  const t = String(texto);
-  const ultimoPunto = t.lastIndexOf(".");
-  const ultimaComa = t.lastIndexOf(",");
-  let limpio;
-  if (ultimoPunto >= 0 && ultimaComa >= 0) {
-    const decimal = ultimoPunto > ultimaComa ? "." : ",";
-    const miles = decimal === "." ? "," : ".";
-    limpio = t.split(miles).join("").replace(decimal, ".");
-  } else if (ultimoPunto >= 0 || ultimaComa >= 0) {
-    const sep = ultimoPunto >= 0 ? "." : ",";
-    const partes = t.split(sep);
-    const miles = partes.length > 2 || partes[partes.length - 1].length === 3;
-    limpio = miles ? partes.join("") : partes.join(".");
-  } else {
-    limpio = t;
-  }
-  const n = Number(limpio);
-  return Number.isFinite(n) ? n : null;
-}
-
-function fechaHoraAr(ms, restarDias = 0) {
-  const d = new Date(ms + DESFASE_AR_MS - restarDias * 86400000);
-  const iso = d.toISOString();
-  return { fecha: iso.slice(0, 10), hora: iso.slice(11, 16) };
-}
-
-const PALABRAS_DIA = [
-  [/(?<!\p{L})(?:antes de ayer|anteayer|antier)(?!\p{L})/iu, 2],
-  [/(?<!\p{L})ayer(?!\p{L})/iu, 1],
-  [/(?<!\p{L})hoy(?!\p{L})/iu, 0],
-];
-
-const RELLENO_INICIO = /^(?:(?:gast[eé]|pagu[eé]|compr[eé]|puse|fueron|son|en|de|del|por|un|una|el|la|los|las)\s+)+/iu;
-const RELLENO_FIN = /\s+(?:en|de|del|por|con)$/i;
-
-function limpiarDescripcion(texto) {
-  let d = texto.replace(/\s+/g, " ").trim();
-  for (let i = 0; i < 3; i++) d = d.replace(RELLENO_INICIO, "").replace(RELLENO_FIN, "").trim();
-  d = d.replace(/^[\s,.;:\-–—]+|[\s,.;:\-–—]+$/g, "").trim();
-  if (!d) return "";
-  return (d.charAt(0).toUpperCase() + d.slice(1)).slice(0, 80);
-}
-
-// Una línea: "café 2500", "uber 3.800 ayer", "netflix usd 12", "2,5k super".
-// Devuelve { monto, moneda, descripcion, fecha, hora } o null si no hay monto.
-export function leerGasto(linea, ahoraMs = Date.now()) {
-  let texto = String(linea || "").slice(0, MAX_TEXTO);
-
-  let dias = 0;
-  for (const [patron, valor] of PALABRAS_DIA) {
-    if (patron.test(texto)) {
-      dias = Math.max(dias, valor);
-      texto = texto.replace(patron, " ");
-    }
-  }
-
-  // El número más grande es el monto ("2 cafés 3000", "cuota 3 de 12 45000").
-  let mejor = null;
-  for (const m of texto.matchAll(NUMERO)) {
-    let valor = leerNumero(m[1]);
-    if (valor === null) continue;
-    if (m[2]) valor *= 1000;
-    if (!mejor || valor > mejor.valor) mejor = { valor, inicio: m.index, fin: m.index + m[0].length };
-  }
-  if (!mejor || !(mejor.valor > 0) || mejor.valor >= MAX_MONTO) return null;
-
-  let resto = `${texto.slice(0, mejor.inicio)} ${texto.slice(mejor.fin)}`;
-  let moneda = "ARS";
-  const palabras = resto
-    .replace(/\$/g, " $ ")
-    .split(/\s+/)
-    .filter((p) => {
-      if (!p || p === "$") return false;
-      const limpia = p.replace(/[.,;:!?]+$/, "");
-      for (const [patron, codigo] of MONEDAS) {
-        if (patron.test(limpia)) {
-          moneda = codigo;
-          return false;
-        }
-      }
-      return true;
-    });
-  resto = palabras.join(" ");
-
-  const monto = Math.round(mejor.valor * 100) / 100;
-  return {
-    monto,
-    moneda,
-    descripcion: limpiarDescripcion(resto) || "Gasto por WhatsApp",
-    ...fechaHoraAr(ahoraMs, dias),
-  };
-}
-
-const ES_INGRESO = /^\s*(?:cobr[eé]|me pagaron|me (?:entr[oó]|entraron|depositaron|transfirieron)|ingreso|ingres[oó])(?!\p{L})/iu;
-const ES_AYUDA = /^\s*(?:ayuda|help|hola|buenas|buen d[ií]a|\?+|men[uú]|c[oó]mo (?:funciona|se usa))\s*[!.?]*\s*$/i;
-const ES_DESVINCULAR = /^\s*(?:desvincular|desvinculame|salir|baja)\s*[!.]*\s*$/i;
-const CODIGO = /\bTAROS[-\s]?([A-Z0-9]{6})\b/i;
-
-// Qué quiso decir el mensaje entero.
-export function leerMensaje(texto, ahoraMs = Date.now()) {
-  const t = String(texto || "").slice(0, MAX_TEXTO);
-  const codigo = t.match(CODIGO);
-  if (codigo) return { tipo: "vincular", codigo: codigo[1].toUpperCase() };
-  if (ES_DESVINCULAR.test(t)) return { tipo: "desvincular" };
-  if (ES_AYUDA.test(t)) return { tipo: "ayuda" };
-
-  const lineas = t
-    .split(/\n+/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .slice(0, MAX_LINEAS);
-  if (lineas.length === 0) return { tipo: "ayuda" };
-  if (lineas.every((l) => ES_INGRESO.test(l))) return { tipo: "ingreso" };
-
-  const gastos = [];
-  let sinMonto = 0;
-  lineas.forEach((l) => {
-    if (ES_INGRESO.test(l)) return;
-    const g = leerGasto(l, ahoraMs);
-    if (g) gastos.push(g);
-    else sinMonto++;
-  });
-  if (gastos.length === 0) return { tipo: "sin_monto" };
-  return { tipo: "gastos", gastos, sinMonto };
-}
-
-// ------------ Respuestas ------------
-
-const URL_APP = process.env.URL || "https://tarosmoney.netlify.app";
-
-const SIMBOLOS = { ARS: "$", USD: "US$", EUR: "€", BRL: "R$", CLP: "CLP$" };
-
-export function fmtMonto(monto, moneda = "ARS") {
-  const conDecimales = Math.round(monto) !== monto;
-  const texto = monto.toLocaleString("es-AR", {
-    minimumFractionDigits: conDecimales ? 2 : 0,
-    maximumFractionDigits: 2,
-  });
-  return `${SIMBOLOS[moneda] || "$"}${texto}`;
-}
-
-const AYUDA =
-  "Mandame tus gastos así:\n• café 2500\n• uber 3.800 ayer\n• netflix usd 12\n\nUno por línea si son varios. Los anoto en Taros Money y vos los confirmás en la app.";
-
-export function textoRespuesta(leido, resultado) {
-  const estado = resultado?.estado;
-  if (estado === "error") return "Ahora no pude anotarlo. Probá de nuevo en un rato.";
-  if (estado === "no_vinculado") {
-    return `¡Hola! Soy el bot de Taros Money. Para usarme, vinculá este WhatsApp desde la app: Configuración › Gastos › WhatsApp.\n${URL_APP}`;
-  }
-  if (leido.tipo === "vincular") {
-    if (estado === "vinculado") return `¡Listo, quedó vinculado! 🎉\n\n${AYUDA}`;
-    return "Ese código no sirve o ya venció. Pedí uno nuevo en la app: Configuración › Gastos › WhatsApp.";
-  }
-  if (leido.tipo === "desvincular") return "Listo, desvinculé este WhatsApp. Si querés volver, vinculalo desde la app.";
-  if (leido.tipo === "ayuda") return AYUDA;
-  if (leido.tipo === "ingreso") return "Por ahora anoto solo gastos. Los ingresos cargalos en la app.";
-  if (leido.tipo === "sin_monto") return `No encontré el monto. ${AYUDA}`;
-  if (estado === "cola_llena") {
-    return `Tenés muchos gastos esperando. Abrí la app para que entren y después seguí mandando.\n${URL_APP}/?ver=revisar`;
-  }
-  const lista = leido.gastos.map((g) => `• ${fmtMonto(g.monto, g.moneda)} · ${g.descripcion}`).join("\n");
-  const titulo = leido.gastos.length === 1 ? "Anotado ✓" : `Anoté ${leido.gastos.length} ✓`;
-  const aviso = leido.sinMonto ? `\n\n${leido.sinMonto === 1 ? "Una línea no tenía" : `${leido.sinMonto} líneas no tenían`} monto y la salteé.` : "";
-  const confirmar = leido.gastos.length === 1 ? "Confirmalo" : "Confirmalos";
-  return `${titulo}\n${lista}${aviso}\n\n${confirmar} en la app: ${URL_APP}/?ver=revisar`;
-}
 
 // ------------ Meta y Apps Script ------------
 
@@ -246,57 +66,156 @@ function sinNueveArgentino(numero) {
   return /^549\d{10}$/.test(numero) ? `54${numero.slice(3)}` : null;
 }
 
-async function enviarTexto(phoneNumberId, para, texto) {
+// Arma el cuerpo que espera Meta para cada tipo de mensaje de wa-charla.
+export function cuerpoMeta(para, m) {
+  const base = { messaging_product: "whatsapp", to: para };
+  if (m.tipo === "botones") {
+    return {
+      ...base,
+      type: "interactive",
+      interactive: {
+        type: "button",
+        body: { text: m.texto.slice(0, 1024) },
+        action: { buttons: m.botones.map((b) => ({ type: "reply", reply: { id: b.id, title: b.titulo } })) },
+      },
+    };
+  }
+  if (m.tipo === "lista") {
+    return {
+      ...base,
+      type: "interactive",
+      interactive: {
+        type: "list",
+        body: { text: m.texto.slice(0, 1024) },
+        action: {
+          button: m.boton,
+          sections: [
+            {
+              title: "Opciones",
+              rows: m.filas.map((f) => ({ id: f.id, title: f.titulo, ...(f.descripcion ? { description: f.descripcion } : {}) })),
+            },
+          ],
+        },
+      },
+    };
+  }
+  return { ...base, type: "text", text: { body: m.texto.slice(0, 4096), preview_url: false } };
+}
+
+async function enviar(phoneNumberId, cuerpo) {
   return fetch(`${GRAPH}/${phoneNumberId}/messages`, {
     method: "POST",
     headers: { Authorization: `Bearer ${process.env.WA_TOKEN}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      messaging_product: "whatsapp",
-      to: para,
-      type: "text",
-      text: { body: texto, preview_url: false },
-    }),
+    body: JSON.stringify(cuerpo),
     signal: AbortSignal.timeout(8000),
   });
 }
 
-async function contestar(phoneNumberId, para, texto) {
+async function contestarUno(phoneNumberId, para, mensaje) {
   try {
-    let res = await enviarTexto(phoneNumberId, para, texto);
+    let res = await enviar(phoneNumberId, cuerpoMeta(para, mensaje));
     let cuerpo = res.ok ? "" : await res.text();
     const alternativo = sinNueveArgentino(para);
     if (!res.ok && alternativo && cuerpo.includes("131030")) {
-      res = await enviarTexto(phoneNumberId, alternativo, texto);
+      res = await enviar(phoneNumberId, cuerpoMeta(alternativo, mensaje));
       cuerpo = res.ok ? "" : await res.text();
     }
     if (!res.ok) console.error("WhatsApp no aceptó la respuesta:", res.status, cuerpo.slice(0, 300));
+    return res.ok;
   } catch (err) {
     console.error("No pude contestar por WhatsApp:", err?.message || err);
+    return false;
   }
+}
+
+// En orden: si WhatsApp rechaza los botones o la lista, manda lo mismo como texto.
+async function contestar(phoneNumberId, para, mensajes) {
+  for (const m of [].concat(mensajes)) {
+    const mensaje = typeof m === "string" ? { tipo: "texto", texto: m } : m;
+    const ok = await contestarUno(phoneNumberId, para, mensaje);
+    if (!ok && mensaje.tipo !== "texto") {
+      const opciones = mensaje.tipo === "botones" ? mensaje.botones.map((b) => b.titulo) : mensaje.filas.map((f) => f.titulo);
+      await contestarUno(phoneNumberId, para, { tipo: "texto", texto: `${mensaje.texto}\n\n(${opciones.join(" · ")})` });
+    }
+  }
+}
+
+// Lo que tocó en un botón o en una lista.
+function botonElegido(mensaje) {
+  const i = mensaje.interactive || {};
+  return String(i.button_reply?.id || i.list_reply?.id || mensaje.button?.payload || "").slice(0, 40);
 }
 
 async function procesar(mensaje, phoneNumberId) {
   const tel = huella(mensaje.from, process.env.WA_SECRET);
   const ahoraMs = Number(mensaje.timestamp) * 1000 || Date.now();
+  const boton = mensaje.type === "interactive" || mensaje.type === "button" ? botonElegido(mensaje) : "";
 
-  if (mensaje.type !== "text") {
+  if (mensaje.type !== "text" && !boton) {
     const queEs = mensaje.type === "audio" ? "audios" : mensaje.type === "image" ? "fotos" : "eso";
     await contestar(phoneNumberId, mensaje.from, `Por ahora solo leo texto, todavía no ${queEs}. Mandame algo como «café 2500».`);
     return;
   }
 
-  const leido = leerMensaje(mensaje.text?.body, ahoraMs);
-  let resultado;
-  if (leido.tipo === "vincular") {
-    resultado = await pedirAlScript({ accion: "vincular", tel, fin: String(mensaje.from).slice(-4), codigo: leido.codigo });
-  } else if (leido.tipo === "desvincular") {
-    resultado = await pedirAlScript({ accion: "desvincular", tel });
-  } else if (leido.tipo === "gastos") {
-    resultado = await pedirAlScript({ accion: "gastos", tel, id: mensaje.id, gastos: leido.gastos });
-  } else {
-    resultado = await pedirAlScript({ accion: "estado", tel });
+  const textoMsg = boton ? "" : String(mensaje.text?.body || "");
+  // Vincular y desvincular no dependen de la charla.
+  if (!boton) {
+    const leido = leerMensaje(textoMsg, ahoraMs);
+    if (leido.tipo === "vincular") {
+      const r = await pedirAlScript({ accion: "vincular", tel, fin: String(mensaje.from).slice(-4), codigo: leido.codigo });
+      const respuesta =
+        r.estado === "vinculado"
+          ? `¡Listo, quedó vinculado! 🎉\n\n${AYUDA}`
+          : r.estado === "error"
+            ? TEXTO_ERROR
+            : "Ese código no sirve o ya venció. Pedí uno nuevo en la app: Configuración › Gastos › WhatsApp.";
+      await contestar(phoneNumberId, mensaje.from, respuesta);
+      return;
+    }
+    if (leido.tipo === "desvincular") {
+      const r = await pedirAlScript({ accion: "desvincular", tel });
+      const respuesta =
+        r.estado === "desvinculado"
+          ? "Listo, desvinculé este WhatsApp. Si querés volver, vinculalo desde la app."
+          : r.estado === "no_vinculado"
+            ? TEXTO_NO_VINCULADO
+            : TEXTO_ERROR;
+      await contestar(phoneNumberId, mensaje.from, respuesta);
+      return;
+    }
   }
-  await contestar(phoneNumberId, mensaje.from, textoRespuesta(leido, resultado));
+
+  // Qué categorías y cuentas tiene, y si había algo a medio armar.
+  const estado = await pedirAlScript({ accion: "leer", tel });
+  if (estado.estado === "no_vinculado") return contestar(phoneNumberId, mensaje.from, TEXTO_NO_VINCULADO);
+  if (estado.estado === "error") return contestar(phoneNumberId, mensaje.from, TEXTO_ERROR);
+
+  const res = decidir({
+    texto: textoMsg,
+    boton,
+    ahoraMs,
+    meta: estado.meta || null,
+    charla: estado.charla || null,
+    idMsg: mensaje.id,
+    // El Apps Script viejo (antes de las charlas) no contesta v: 2.
+    conCharla: Number(estado.v) >= 2,
+  });
+
+  if (res.guardar) {
+    const r = await pedirAlScript({
+      accion: "gastos",
+      tel,
+      id: res.guardar.id,
+      gastos: res.guardar.gastos,
+      ...(res.charla !== undefined ? { charla: res.charla } : {}),
+    });
+    if (r.estado === "cola_llena") return contestar(phoneNumberId, mensaje.from, TEXTO_COLA_LLENA);
+    if (r.estado !== "ok") return contestar(phoneNumberId, mensaje.from, TEXTO_ERROR);
+  } else if (res.charla !== undefined) {
+    const r = await pedirAlScript({ accion: "charla", tel, charla: res.charla });
+    if (r.estado !== "ok") return contestar(phoneNumberId, mensaje.from, TEXTO_ERROR);
+  }
+  await contestar(phoneNumberId, mensaje.from, res.mensajes);
 }
 
 export default async (req) => {

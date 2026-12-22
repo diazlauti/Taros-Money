@@ -374,7 +374,10 @@ export default function MovimientosTab({
     const monto = t.sinMonto ? "sin monto" : fmtMoney(t.monto, t.moneda || monedaPorCuenta[t.cuenta] || "ARS");
     const esIngreso = t.tipo === "ingreso";
     const hora = horaCorta(t.hora);
-    const categoria = t.categoria || SIN_CATEGORIA;
+    // Lo que eligió en WhatsApp se ve ya en la fila, aunque falte confirmarlo.
+    const elegidoEnWa = t.sinConfirmar && t.origenMail === "WhatsApp" ? t.sugerencia : null;
+    const categoria = t.categoria || elegidoEnWa?.categoria || SIN_CATEGORIA;
+    const cuentaFila = t.cuenta || elegidoEnWa?.cuenta || "";
     const cuando = conFecha ? [fmtFecha(t.fecha), hora].filter(Boolean).join(" · ") : hora;
     const elegible = eligiendo && t.aRevisar;
     const elegido = elegible && elegidos.has(claveDe(t));
@@ -401,11 +404,20 @@ export default function MovimientosTab({
           <span className="movimiento-desc">{t.descripcion || "Sin descripción"}</span>
           <span className="texto-tenue texto-chico mov-detalle">
             {categoria}
-            {t.cuenta ? ` · ${t.cuenta}` : ""}
+            {cuentaFila ? ` · ${cuentaFila}` : ""}
           </span>
           {t.aRevisar && (
             <span className="tag tag-revisar">
-              <i className={t.idCaptura ? "ph ph-list-magnifying-glass" : "ph ph-envelope-simple"} aria-hidden="true" />
+              <i
+                className={
+                  t.origenMail === "WhatsApp"
+                    ? "ph ph-whatsapp-logo"
+                    : t.idCaptura
+                      ? "ph ph-list-magnifying-glass"
+                      : "ph ph-envelope-simple"
+                }
+                aria-hidden="true"
+              />
               {t.sinConfirmar ? "Sin confirmar" : "A revisar"}
             </span>
           )}
