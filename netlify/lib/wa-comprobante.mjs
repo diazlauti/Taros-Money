@@ -17,7 +17,7 @@ const MESES = {
 // Bancos y billeteras que suelen aparecer en los comprobantes. "nombre" es
 // cómo se lo busca entre las cuentas de la persona.
 const BANCOS = [
-  { patron: /mercado\s*pago|mercadopago/i, nombre: "Mercado Pago" },
+  { patron: /mercado\s*pago|mercadopago|dinero\s+(?:disponible|en\s+cuenta)/i, nombre: "Mercado Pago" },
   { patron: /naranja\s*x/i, nombre: "Naranja X" },
   { patron: /\bual[aá]\b/i, nombre: "Ualá" },
   { patron: /brubank/i, nombre: "Brubank" },
@@ -92,7 +92,25 @@ function comoNombre(s) {
   return lindo.slice(0, 40).trim();
 }
 
+// Íconos que el lector lee como letras sueltas antes del nombre ("E Juan Pérez", "EG Ana").
+const sinIcono = (l) => l.replace(/^(?:[A-Z]{1,2}|[^\p{L}\d]+)\s+(?=\p{Lu}\p{Ll})/u, "");
+
+// Mercado Pago: "Origen y destino" y abajo los dos, primero quien manda.
+function destinoDeBloque(lineas) {
+  const i = lineas.findIndex((l) => /origen\s+y\s+destino/i.test(l));
+  if (i < 0) return "";
+  const nombres = [];
+  for (const l of lineas.slice(i + 1, i + 14)) {
+    const n = comoNombre(sinIcono(l));
+    if (n) nombres.push(n);
+    if (nombres.length === 2) return nombres[1];
+  }
+  return "";
+}
+
 function buscarDestino(lineas) {
+  const enBloque = destinoDeBloque(lineas);
+  if (enBloque) return enBloque;
   const texto = lineas.join("\n");
   const frase = texto.match(FRASE_DESTINO);
   if (frase) {
@@ -107,7 +125,7 @@ function buscarDestino(lineas) {
     // El nombre suele ir en la línea de abajo (a veces después de una vacía o del banco).
     for (const sig of lineas.slice(i + 1, i + 3)) {
       if (ETIQUETA_ORIGEN.test(sig)) break;
-      const n = comoNombre(sig);
+      const n = comoNombre(sinIcono(sig));
       if (n) return n;
     }
   }
@@ -144,10 +162,10 @@ function fechaValida(a, mes, d, hoy) {
   return f;
 }
 
-// "22 de diciembre de 2026", "22 dic 2026", "22/12/2026", "22-12-26".
+// "22 de diciembre de 2026", "22 dic 2026", "22/diciembre/2026", "22/12/2026", "22-12-26".
 function buscarFecha(texto, hoy) {
   const anioHoy = Number(hoy.slice(0, 4));
-  for (const m of texto.matchAll(/\b(\d{1,2})\s*(?:de\s+)?([a-záé]{3,10})\.?\s*(?:de\s+|del\s+)?(\d{4})?\b/gi)) {
+  for (const m of texto.matchAll(/\b(\d{1,2})\s*(?:de\s+|[/.-]\s*)?([a-záé]{3,10})\.?\s*(?:de\s+|del\s+|[/.-]\s*)?(\d{4})?\b/gi)) {
     const mes = MESES[normalizar(m[2]).slice(0, 3)];
     if (!mes) continue;
     // Sin año: el de hoy, o el anterior si quedaría en el futuro (comprobante de diciembre leído en enero).
@@ -192,7 +210,7 @@ function buscarMonto(lineas) {
     if (abajo.length && /\$/.test(lineas[i + 1])) return abajo[0];
   }
   for (const l of lineas) {
-    if (!/\$/.test(l) || /saldo|disponible|comisi[oó]n|costo/i.test(l)) continue;
+    if (!/\$/.test(l) || /saldo|comisi[oó]n|costo/i.test(l)) continue;
     const aca = importesDe(l);
     if (aca.length) return aca[0];
     const pelado = l.match(/\$\s*(\d{1,3}(?:\.\d{3})+|\d{1,7})(?![\d.,])/);
