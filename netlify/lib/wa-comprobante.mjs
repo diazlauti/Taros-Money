@@ -12,7 +12,47 @@ const pad = (n) => String(n).padStart(2, "0");
 
 const MESES = {
   ene: 1, feb: 2, mar: 3, abr: 4, may: 5, jun: 6, jul: 7, ago: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12,
+  // En inglés (tickets de afuera).
+  jan: 1, apr: 4, aug: 8, dec: 12,
 };
+
+// Cadenas conocidas: en los tickets el logo no siempre se lee, pero el
+// nombre aparece en algún lado.
+const COMERCIOS = [
+  "Carrefour", "Coto", "Jumbo", "Disco", "Vea", "Changomás", "Walmart", "Farmacity", "Simplicity",
+  "YPF", "Shell", "Axion", "Puma", "McDonald's", "Burger King", "Mostaza", "Starbucks", "Havanna", "Café Martínez",
+  "Grido", "Freddo", "Easy", "Sodimac", "Frávega", "Garbarino", "Musimundo", "Cetrogar", "Rappi", "PedidosYa",
+  "Uber", "Cabify", "DiDi", "Netflix", "Spotify", "Disney", "Steam", "Mercado Libre", "Temu", "Shein",
+];
+// Los nombres comunes ("Vea", "Disco", "Coto", "Easy", "Puma") solo cuentan
+// al principio de un renglón, para no confundirlos con palabras.
+const CORTOS = new Set(["Vea", "Disco", "Coto", "Easy", "Puma"]);
+const PATRON_COMERCIO = COMERCIOS.map((nombre) => {
+  // Los nombres largos de una palabra se reconocen aunque el lector corte el final ("carrefo'").
+  const plano = normalizar(nombre);
+  const base = /^[a-z]{8,}$/.test(plano) ? plano.slice(0, 7) : plano.replace(/[^a-z0-9]+/g, "\\W*");
+  return { nombre, patron: CORTOS.has(nombre) ? new RegExp(`^\\W*${base}\\b`) : new RegExp(base) };
+});
+
+function comercioConocido(lineas) {
+  const planas = lineas.map(normalizar);
+  return PATRON_COMERCIO.find((c) => planas.some((l) => c.patron.test(l)))?.nombre || "";
+}
+
+// La razón social al pie: "Sizzling Platter de México SA de CV" → "Sizzling Platter de México".
+function razonSocial(lineas) {
+  for (const l of lineas) {
+    const m = l.match(/^(.{4,50}?)\s+(?:s\.?\s?a\.?|s\.?r\.?l\.?|s\.?a\.?s\.?)(?:\s+de\s+c\.?[uv]\.?)?\.?\s*$/i);
+    if (!m) continue;
+    // "S1zzling" → "Sizzling": un 1 entre letras es una i.
+    const n = comoNombre(m[1].replace(/(?<=\p{L}|^)1(?=\p{L})/gu, "i"));
+    if (n && n.split(" ").length >= 2) return n;
+  }
+  return "";
+}
+
+// Señales de que es un ticket o factura de un comercio (aunque diga "Pago VISA").
+const ES_TICKET = /factura|consumidor\s+final|subtotal|ticket|tique|\bcuit\b|iva\s+responsable|cajero|\bcaja\b|gracias\s+por\s+(?:tu|su)\s+compra|\(\s*21[.,]00\s*%\)/i;
 
 // Bancos y billeteras que suelen aparecer en los comprobantes. "nombre" es
 // cómo se lo busca entre las cuentas de la persona.
@@ -84,6 +124,8 @@ function comoNombre(s) {
   if (NO_ES_NOMBRE.test(limpio)) return "";
   if (BANCOS.some((b) => b.patron.test(limpio)) && limpio.split(" ").length <= 3) return "";
   if (/\$|\d{3,}/.test(limpio)) return "";
+  // "Ur Y" y otras letras sueltas que deja el lector no son un nombre.
+  if (!/\p{L}{4,}/u.test(limpio) || /^(?:venta|original|duplicado|factura|ticket)$/i.test(limpio)) return "";
   // "JUAN PEREZ" → "Juan Perez"; "Kiosco la Esquina" queda como está.
   const todoMayus = limpio === limpio.toUpperCase();
   const lindo = todoMayus
@@ -210,6 +252,12 @@ function buscarFecha(texto, hoy) {
     if (!f && !m[3]) f = fechaValida(anioHoy - 1, mes, Number(m[1]), hoy);
     if (f) return hallada(f, m);
   }
+  // En inglés: "Jun 8, 2024".
+  for (const m of texto.matchAll(/\b([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\b/gi)) {
+    const mes = MESES[normalizar(m[1]).slice(0, 3)];
+    const f = mes ? fechaValida(Number(m[3]), mes, Number(m[2]), hoy) : "";
+    if (f) return hallada(f, m);
+  }
   for (const m of texto.matchAll(/\b(\d{1,2})\s?[/.-]\s?(\d{1,2})\s?[/.-]\s?(\d{4}|\d{2})\b/g)) {
     const anio = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
     const f = fechaValida(anio, Number(m[2]), Number(m[1]), hoy);
@@ -219,9 +267,9 @@ function buscarFecha(texto, hoy) {
     const f = fechaValida(Number(m[1]), Number(m[2]), Number(m[3]), hoy);
     if (f) return hallada(f, m);
   }
-  const ayer = texto.match(/\bayer\b/i);
+  const ayer = texto.match(/^\W*ayer\b/im);
   if (ayer) return hallada(fechaHoraAr(new Date(`${hoy}T15:00:00Z`).getTime(), 1).fecha, ayer);
-  const deHoy = texto.match(/\bhoy\b/i);
+  const deHoy = texto.match(/^\W*hoy\b/im);
   if (deHoy) return hallada(hoy, deHoy);
   return { fecha: "", fin: -1 };
 }
@@ -285,26 +333,35 @@ export function leerComprobante(texto, ahoraMs = Date.now()) {
   let monto = buscarMonto(lineas);
   const destino = buscarDestino(lineas);
   const origen = buscarOrigen(lineas);
-  const hallada = buscarFecha(todo, hoy);
+  // La fecha del ticket es la del renglón "Fecha", no la de "Inicio de
+  // actividades" ni un vencimiento.
+  const otras = /inicio|activ|\bvto\b|venc/i;
+  const renglonFecha = lineas.find((l) => /\bfecha\b/i.test(l) && !otras.test(l) && buscarFecha(l, hoy).fecha) || "";
+  const sinOtras = lineas.filter((l) => !otras.test(l)).join("\n");
+  const donde = renglonFecha ? `\n${renglonFecha}` : sinOtras;
+  const hallada = buscarFecha(donde, hoy);
   let fecha = hallada.fecha;
-  let hora = buscarHora(todo, hallada.fin);
+  let hora = buscarHora(donde, hallada.fin) || (renglonFecha ? buscarHora(sinOtras, -1) : "");
 
   const ingreso = ES_INGRESO.test(todo);
   const transferencia = ES_TRANSFERENCIA.test(todo);
-  let tipo = ingreso ? "ingreso" : transferencia ? "transferencia" : /pagaste|pago|qr/i.test(todo) ? "pago" : "ticket";
+  const ticket = ES_TICKET.test(todo);
+  let tipo = ingreso ? "ingreso" : transferencia ? "transferencia" : ticket ? "ticket" : /pagaste|pago|qr/i.test(todo) ? "pago" : "ticket";
 
   let descripcion = "";
   if (tipo === "ticket") {
     // Un ticket de papel: se usa el lector de tickets de la app.
-    const t = leerTicket(todo, new Date(`${hoy}T12:00:00`));
-    if (monto === null) monto = t.monto;
+    // El lector confunde "Total" con "Tetal" o "T0tal".
+    const t = leerTicket(todo.replace(/\bt[eo0]t[a4][l1]\b/gi, "Total"), new Date(`${hoy}T12:00:00`));
+    // En un ticket manda el total (abajo de todo), no el primer precio.
+    if (t.monto) monto = t.monto;
     if (!fecha && t.fecha) fecha = fechaValida(...t.fecha.split("-").map(Number), hoy) || "";
     if (!hora) hora = t.hora;
-    descripcion = t.comercio || destino;
+    descripcion = comercioConocido(lineas) || razonSocial(lineas) || comoNombre(t.comercio) || destino;
   } else if (tipo === "transferencia") {
     descripcion = destino ? `Transferencia a ${destino}` : "Transferencia";
   } else {
-    descripcion = destino || nombreArribaDelTipo(lineas) || leerTicket(todo).comercio;
+    descripcion = destino || nombreArribaDelTipo(lineas) || comercioConocido(lineas) || comoNombre(leerTicket(todo).comercio);
   }
 
   return {
