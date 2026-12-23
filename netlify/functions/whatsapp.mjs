@@ -278,7 +278,7 @@ async function procesar(mensaje, phoneNumberId) {
           ? textoVinculado()
           : r.estado === "error"
             ? TEXTO_ERROR
-            : "Ese código no sirve o ya venció. Pedí uno nuevo en la app: Configuración › Gastos › WhatsApp.";
+            : "Ese código no sirve o ya venció (dura 15 minutos). Pedí uno nuevo en la app: Configuración › Gastos › WhatsApp › «Vincular WhatsApp».";
       await responder(respuesta);
       return;
     }

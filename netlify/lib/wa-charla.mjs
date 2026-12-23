@@ -533,4 +533,12 @@ export function decidirFoto({ lectura, epigrafe = "", ahoraMs = Date.now(), meta
 
 export const TEXTO_COLA_LLENA = `Tenés muchos gastos esperando. Abrí la app para que entren y después seguí mandando.\n${LINK_REVISAR}`;
 export const TEXTO_ERROR = "Uy, ahora no pude 😓 Probá de nuevo en un rato.";
-export const TEXTO_NO_VINCULADO = `¡Hola! Soy *${BOT}* ${E.brote}, el taro de Taros Money ${E.violeta}\n\nPara anotar tus gastos, primero conectá este WhatsApp desde la app: Configuración › Gastos › WhatsApp.\n${URL_APP}`;
+// Escribió alguien cuyo WhatsApp no está conectado a ninguna cuenta (no se
+// puede saber si tiene cuenta en la app: el número no se guarda).
+export const TEXTO_NO_VINCULADO =
+  `¡Hola! Soy *${BOT}* ${E.brote}, el taro de Taros Money ${E.violeta}\n\n` +
+  "Todavía no conozco este WhatsApp, así que no puedo anotar nada 😅 Para usarme:\n\n" +
+  `1️⃣ Si no tenés cuenta, creala gratis (entrás con Google): ${URL_APP}\n` +
+  "2️⃣ En la app, andá a Configuración › Gastos › WhatsApp y tocá «Vincular WhatsApp».\n" +
+  "3️⃣ Mandame el mensaje con el código que te arma la app, y listo.\n\n" +
+  "Si ya lo habías vinculado, puede que se haya desconectado: hacé el paso 2 de nuevo.";
