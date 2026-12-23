@@ -19,7 +19,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { leerMensaje } from "../lib/wa-texto.mjs";
 import { textoVinculado } from "../lib/wa-tarito.mjs";
-import { TEXTO_COLA_LLENA, TEXTO_ERROR, TEXTO_NO_VINCULADO, decidir } from "../lib/wa-charla.mjs";
+import { TEXTO_COLA_LLENA, TEXTO_ERROR, TEXTO_NO_VINCULADO, decidir, fmtMonto } from "../lib/wa-charla.mjs";
 
 export { leerGasto, leerMensaje, leerNumero, leerFechaHora } from "../lib/wa-texto.mjs";
 export { decidir, fmtMonto } from "../lib/wa-charla.mjs";
@@ -168,6 +168,43 @@ async function mandarReporte(reporte, fin) {
   }
 }
 
+// Apenas llega el mensaje: los dos tildes azules y «escribiendo…» (se va solo
+// al contestar o a los 25 s). Así se nota al instante que Tarito lo agarró,
+// mientras se le pregunta al Apps Script. Si falla no pasa nada.
+async function marcarLeido(phoneNumberId, idMsg) {
+  if (!idMsg) return;
+  try {
+    const res = await fetch(`${GRAPH}/${phoneNumberId}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${process.env.WA_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", status: "read", message_id: idMsg, typing_indicator: { type: "text" } }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) console.warn("WhatsApp: no pude mostrar «escribiendo…»:", res.status, (await res.text()).slice(0, 200));
+  } catch (err) {
+    console.warn("WhatsApp: no pude mostrar «escribiendo…»:", err?.message || err);
+  }
+}
+
+// La respuesta sale sin esperar a que el Apps Script guarde (eso tarda ~1,5 s).
+// Lo que queda guardándose se anota acá por persona: si esta misma instancia
+// recibe el próximo mensaje antes de que termine, lo espera antes de leer la
+// charla, para no leer una vieja.
+const guardando = new Map();
+
+function anotarGuardado(tel, promesa) {
+  const seguro = promesa.catch(() => {});
+  guardando.set(tel, seguro);
+  seguro.then(() => {
+    if (guardando.get(tel) === seguro) guardando.delete(tel);
+  });
+}
+
+export function textoNoGuardado(gastos) {
+  const lista = (gastos || []).map((g) => `• ${g.descripcion} · ${fmtMonto(g.monto, g.moneda)}`).join("\n");
+  return `Uy, al final no pude guardar ${gastos?.length > 1 ? "estos gastos" : "este gasto"} 😓\n${lista}\n\nMandámelo de nuevo en un rato.`;
+}
+
 // Lo que tocó en un botón o en una lista.
 function botonElegido(mensaje) {
   const i = mensaje.interactive || {};
@@ -176,6 +213,13 @@ function botonElegido(mensaje) {
 
 async function procesar(mensaje, phoneNumberId) {
   const tel = huella(mensaje.from, process.env.WA_SECRET);
+  // «Escribiendo…» sale ya; antes de contestar se espera, para que no
+  // aparezca después de la respuesta.
+  const leidoYa = marcarLeido(phoneNumberId, mensaje.id);
+  const responder = async (mensajes) => {
+    await leidoYa;
+    return contestar(phoneNumberId, mensaje.from, mensajes);
+  };
   const ahoraMs = Number(mensaje.timestamp) * 1000 || Date.now();
   const boton = mensaje.type === "interactive" || mensaje.type === "button" ? botonElegido(mensaje) : "";
 
@@ -185,7 +229,7 @@ async function procesar(mensaje, phoneNumberId) {
 
   if (mensaje.type !== "text" && !boton && !bienvenida) {
     const queEs = mensaje.type === "audio" ? "audios" : mensaje.type === "image" ? "fotos" : "eso";
-    await contestar(phoneNumberId, mensaje.from, `Por ahora solo leo texto, todavía no ${queEs}. Mandame algo como «café 2500».`);
+    await responder(`Por ahora solo leo texto, todavía no ${queEs}. Mandame algo como «café 2500».`);
     return;
   }
 
@@ -201,7 +245,7 @@ async function procesar(mensaje, phoneNumberId) {
           : r.estado === "error"
             ? TEXTO_ERROR
             : "Ese código no sirve o ya venció. Pedí uno nuevo en la app: Configuración › Gastos › WhatsApp.";
-      await contestar(phoneNumberId, mensaje.from, respuesta);
+      await responder(respuesta);
       return;
     }
     if (leido.tipo === "desvincular") {
@@ -212,16 +256,17 @@ async function procesar(mensaje, phoneNumberId) {
           : r.estado === "no_vinculado"
             ? TEXTO_NO_VINCULADO
             : TEXTO_ERROR;
-      await contestar(phoneNumberId, mensaje.from, respuesta);
+      await responder(respuesta);
       return;
     }
   }
 
   // Qué categorías y cuentas tiene, y si había algo a medio armar.
+  if (guardando.has(tel)) await guardando.get(tel);
   const estado = await pedirAlScript({ accion: "leer", tel });
   console.log(`WhatsApp: Apps Script contestó «${estado.estado}»`);
-  if (estado.estado === "no_vinculado") return contestar(phoneNumberId, mensaje.from, TEXTO_NO_VINCULADO);
-  if (estado.estado === "error") return contestar(phoneNumberId, mensaje.from, TEXTO_ERROR);
+  if (estado.estado === "no_vinculado") return responder(TEXTO_NO_VINCULADO);
+  if (estado.estado === "error") return responder(TEXTO_ERROR);
 
   const res = decidir({
     texto: textoMsg,
@@ -236,23 +281,31 @@ async function procesar(mensaje, phoneNumberId) {
 
   if (res.reporte) {
     const ok = await mandarReporte(res.reporte, String(mensaje.from).slice(-4));
-    if (!ok) return contestar(phoneNumberId, mensaje.from, TEXTO_ERROR);
+    if (!ok) return responder(TEXTO_ERROR);
   }
+  // Guardar y contestar van a la vez. Si después el guardado falla, sale un
+  // segundo mensaje que lo dice: nunca queda un «anotado» que no se guardó.
+  let guardado = null;
   if (res.guardar) {
-    const r = await pedirAlScript({
+    const gastos = res.guardar.gastos;
+    guardado = pedirAlScript({
       accion: "gastos",
       tel,
       id: res.guardar.id,
-      gastos: res.guardar.gastos,
+      gastos,
       ...(res.charla !== undefined ? { charla: res.charla } : {}),
-    });
-    if (r.estado === "cola_llena") return contestar(phoneNumberId, mensaje.from, TEXTO_COLA_LLENA);
-    if (r.estado !== "ok") return contestar(phoneNumberId, mensaje.from, TEXTO_ERROR);
+    }).then((r) => (r.estado === "ok" ? null : r.estado === "cola_llena" ? TEXTO_COLA_LLENA : textoNoGuardado(gastos)));
   } else if (res.charla !== undefined) {
-    const r = await pedirAlScript({ accion: "charla", tel, charla: res.charla });
-    if (r.estado !== "ok") return contestar(phoneNumberId, mensaje.from, TEXTO_ERROR);
+    guardado = pedirAlScript({ accion: "charla", tel, charla: res.charla }).then((r) => (r.estado === "ok" ? null : TEXTO_ERROR));
   }
-  await contestar(phoneNumberId, mensaje.from, res.mensajes);
+  if (guardado) anotarGuardado(tel, guardado);
+
+  await responder(res.mensajes);
+  const aviso = guardado && (await guardado);
+  if (aviso) {
+    console.error("WhatsApp: el Apps Script no guardó; aviso enviado aparte");
+    await responder(aviso);
+  }
 }
 
 export default async (req) => {
