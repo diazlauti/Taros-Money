@@ -53,7 +53,7 @@ const ES_TRANSFERENCIA = /transfer|enviaste|le\s+mandaste|env[ií]o\s+de\s+diner
 // la de abajo). "A" y "De" sueltas solo cuentan solas en la línea o con ":"
 // ("a las 18:42" o "de diciembre" no son etiquetas).
 const ETIQUETA_DESTINO =
-  /^(?:para|a(?=\s*:|\s*$)|destinatario|beneficiario|destino|cuenta\s+destino|titular(?:\s+de\s+la)?(?:\s+cuenta)?\s+destino|nombre(?:\s+del)?\s+(?:destinatario|beneficiario)|enviado\s+a|transferido\s+a|le\s+transferiste\s+a|le\s+enviaste\s+a|comercio)\b\s*[:.-]?\s*(.*)$/i;
+  /^(?:para|a(?=\s*:|\s*$)|destinatario|beneficiario|destino|cuenta\s+destino|titular(?:\s+de\s+la)?(?:\s+cuenta)?\s+destino|nombre(?:\s+del)?\s+(?:destinatario|beneficiario)|enviado\s+a|transferido\s+a|le\s+transferiste\s+a|le\s+enviaste\s+a|env[ií]o\s+de\s+dinero\s+a|enviaste\s+dinero\s+a|comercio)\b\s*[:.-]?\s*(.*)$/i;
 const ETIQUETA_ORIGEN = /^(?:de(?=\s*:|\s*$)|desde|origen|cuenta\s+origen|ordenante|remitente|titular(?:\s+de\s+la)?(?:\s+cuenta)?\s+origen|pagador)\b\s*[:.-]?\s*(.*)$/i;
 // En la misma oración: "Transferiste $ 15.300 a Juan Pérez", "Pagaste $ 2.000 a Kiosco".
 const FRASE_DESTINO = /(?:transferiste|enviaste|le\s+mandaste|pagaste|le\s+pagaste)\b[^\n]*?\s(?:a|para)\s+([^\n$]{3,60})$/im;
@@ -87,7 +87,10 @@ function comoNombre(s) {
   // "JUAN PEREZ" → "Juan Perez"; "Kiosco la Esquina" queda como está.
   const todoMayus = limpio === limpio.toUpperCase();
   const lindo = todoMayus
-    ? limpio.toLowerCase().replace(/(^|[\s(/-])(\p{L})/gu, (_, sep, l) => sep + l.toUpperCase())
+    ? limpio
+        .toLowerCase()
+        .replace(/(^|[\s(/-])(\p{L})/gu, (_, sep, l) => sep + l.toUpperCase())
+        .replace(/ (De|Del|La|Las|Los|Y|E)(?= )/g, (x) => x.toLowerCase())
     : limpio.charAt(0).toUpperCase() + limpio.slice(1);
   return lindo.slice(0, 40).trim();
 }
@@ -123,10 +126,14 @@ function buscarDestino(lineas) {
     const enLinea = comoNombre(m[1]);
     if (enLinea) return enLinea;
     // El nombre suele ir en la línea de abajo (a veces después de una vacía o del banco).
-    for (const sig of lineas.slice(i + 1, i + 3)) {
-      if (ETIQUETA_ORIGEN.test(sig)) break;
-      const n = comoNombre(sinIcono(sig));
-      if (n) return n;
+    for (let j = i + 1; j < Math.min(lineas.length, i + 3); j++) {
+      if (ETIQUETA_ORIGEN.test(lineas[j])) break;
+      const n = comoNombre(sinIcono(lineas[j]));
+      if (!n) continue;
+      // Un nombre largo puede seguir en el renglón de abajo ("Silvia Karina Valeriano" / "Rivera").
+      const resto = lineas[j + 1] || "";
+      const sigue = !ETIQUETA_DESTINO.test(resto) && !ETIQUETA_ORIGEN.test(resto) && resto.split(" ").length <= 2 ? comoNombre(resto) : "";
+      return sigue && n.length + sigue.length < 40 ? `${n} ${sigue}` : n;
     }
   }
   return "";
@@ -151,49 +158,68 @@ function buscarOrigen(lineas) {
   return enTramo(0, hasta);
 }
 
+const DIA_MS = 864e5;
+
 function fechaValida(a, mes, d, hoy) {
   if (mes < 1 || mes > 12 || d < 1 || d > 31) return "";
   const f = `${a}-${pad(mes)}-${pad(d)}`;
   const comoFecha = new Date(`${f}T12:00:00Z`);
   if (comoFecha.getUTCMonth() !== mes - 1) return "";
   const hoyMs = new Date(`${hoy}T12:00:00Z`).getTime();
-  // Ni del futuro (un día de margen) ni de hace más de un año.
-  if (comoFecha.getTime() > hoyMs + 864e5 || comoFecha.getTime() < hoyMs - 366 * 864e5) return "";
+  // Ni del futuro (un día de margen) ni de hace más de 10 años.
+  if (comoFecha.getTime() > hoyMs + DIA_MS || comoFecha.getTime() < hoyMs - 10 * 366 * DIA_MS) return "";
   return f;
 }
 
 // "22 de diciembre de 2026", "22 dic 2026", "22/diciembre/2026", "22/12/2026", "22-12-26".
+// Devuelve { fecha, fin } (fin = dónde termina en el texto, para buscar la hora al lado).
 function buscarFecha(texto, hoy) {
   const anioHoy = Number(hoy.slice(0, 4));
+  const hallada = (fecha, m) => ({ fecha, fin: m.index + m[0].length });
   for (const m of texto.matchAll(/\b(\d{1,2})\s*(?:de\s+|[/.-]\s*)?([a-záé]{3,10})\.?\s*(?:de\s+|del\s+|[/.-]\s*)?(\d{4})?\b/gi)) {
     const mes = MESES[normalizar(m[2]).slice(0, 3)];
     if (!mes) continue;
     // Sin año: el de hoy, o el anterior si quedaría en el futuro (comprobante de diciembre leído en enero).
     let f = fechaValida(m[3] ? Number(m[3]) : anioHoy, mes, Number(m[1]), hoy);
     if (!f && !m[3]) f = fechaValida(anioHoy - 1, mes, Number(m[1]), hoy);
-    if (f) return f;
+    if (f) return hallada(f, m);
   }
   for (const m of texto.matchAll(/\b(\d{1,2})\s?[/.-]\s?(\d{1,2})\s?[/.-]\s?(\d{4}|\d{2})\b/g)) {
     const anio = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
     const f = fechaValida(anio, Number(m[2]), Number(m[1]), hoy);
-    if (f) return f;
+    if (f) return hallada(f, m);
   }
   for (const m of texto.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
     const f = fechaValida(Number(m[1]), Number(m[2]), Number(m[3]), hoy);
-    if (f) return f;
+    if (f) return hallada(f, m);
   }
-  if (/\bayer\b/i.test(texto)) return fechaHoraAr(new Date(`${hoy}T15:00:00Z`).getTime(), 1).fecha;
-  if (/\bhoy\b/i.test(texto)) return hoy;
-  return "";
+  const ayer = texto.match(/\bayer\b/i);
+  if (ayer) return hallada(fechaHoraAr(new Date(`${hoy}T15:00:00Z`).getTime(), 1).fecha, ayer);
+  const deHoy = texto.match(/\bhoy\b/i);
+  if (deHoy) return hallada(hoy, deHoy);
+  return { fecha: "", fin: -1 };
 }
 
-function buscarHora(texto) {
-  const m = texto.match(/\b([01]?\d|2[0-3])\s?[:.]\s?([0-5]\d)(?:\s?[:.]\s?[0-5]\d)?\s*(?:hs|h|am|pm)?\b/i);
-  if (!m) return "";
+// Solo con ":" ("1.000" es plata, no la una).
+const HORA = /\b([01]?\d|2[0-3])\s?:\s?([0-5]\d)(?:\s?:\s?[0-5]\d)?\s*(?:hs|h|am|pm)?\b/i;
+
+function comoHora(m) {
   let h = Number(m[1]);
   if (/pm/i.test(m[0]) && h < 12) h += 12;
   if (/am/i.test(m[0]) && h === 12) h = 0;
   return `${pad(h)}:${m[2]}`;
+}
+
+// La hora del comprobante: la que va pegada a la fecha. Si no hay, la primera
+// que no esté en el primer renglón (en las capturas, ahí va el reloj del celu).
+function buscarHora(texto, finFecha) {
+  if (finFecha >= 0) {
+    const cerca = texto.slice(finFecha, finFecha + 25).match(HORA);
+    if (cerca) return comoHora(cerca);
+  }
+  const sinPrimera = texto.slice(texto.indexOf("\n") + 1);
+  const m = sinPrimera.match(HORA);
+  return m ? comoHora(m) : "";
 }
 
 // El monto: el que está junto a "Importe", "Transferiste", etc.; si no, el
@@ -233,8 +259,9 @@ export function leerComprobante(texto, ahoraMs = Date.now()) {
   let monto = buscarMonto(lineas);
   const destino = buscarDestino(lineas);
   const origen = buscarOrigen(lineas);
-  let fecha = buscarFecha(todo, hoy);
-  let hora = buscarHora(todo);
+  const hallada = buscarFecha(todo, hoy);
+  let fecha = hallada.fecha;
+  let hora = buscarHora(todo, hallada.fin);
 
   const ingreso = ES_INGRESO.test(todo);
   const transferencia = ES_TRANSFERENCIA.test(todo);

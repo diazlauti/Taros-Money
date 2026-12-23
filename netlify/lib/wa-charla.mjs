@@ -492,7 +492,8 @@ function gastoDeFoto(lectura, epigrafe, ahoraMs, ctx) {
     hora,
     conHora: !!lectura.hora || fecha === hoy.fecha,
     // Si la foto no traía fecha se toma la de hoy y se avisa en el resumen.
-    fechaDudosa: !lectura.fecha,
+    // También si es de hace más de un mes (¿la leyó bien?).
+    fechaDudosa: !lectura.fecha || fecha < fechaHoraAr(ahoraMs, 31).fecha,
     categoria,
     cuenta,
     deFoto: true,
