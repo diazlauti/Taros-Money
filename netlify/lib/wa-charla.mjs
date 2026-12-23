@@ -162,7 +162,7 @@ function siguiente(charla, ahoraMs, ctx, antes = []) {
     mensaje = preguntaCuenta(g, ctx);
   } else {
     paso = "confirmar";
-    mensaje = resumen(g, ahoraMs, ctx, g.deFoto ? `Esto leí de la foto ${E.brote} ¿Lo anoto así?` : undefined);
+    mensaje = resumen(g, ahoraMs, ctx, g.deFoto ? `Esto leí del comprobante ${E.brote} ¿Lo anoto así?` : undefined);
   }
   return { mensajes: [...antes, mensaje], charla: { ...charla, paso, vence: ahoraMs + VENCE_CHARLA_MS } };
 }
@@ -464,7 +464,7 @@ function sinCharla(escrito, idMsg, ahoraMs, ctx, conCharla) {
 // ------------ Fotos de comprobantes ------------
 
 export const TEXTO_FOTO_ILEGIBLE = `No pude leer nada en la foto 🤔 Probá con una captura del comprobante (mejor que una foto de la pantalla) o escribime el gasto, por ejemplo «café 2500».`;
-export const TEXTO_FOTO_PDF = "Por ahora leo fotos y capturas, todavía no PDF. Mandame una captura del comprobante o escribime el gasto, por ejemplo «café 2500».";
+export const TEXTO_PDF_ILEGIBLE = "No pude leer ese PDF 🤔 Si es un escaneo o tiene contraseña, mandame una captura del comprobante o escribime el gasto, por ejemplo «café 2500».";
 
 // Lo leído del comprobante (wa-comprobante.mjs) + lo que escribió abajo de la
 // foto ("alquiler", "con galicia") → gasto para la charla.
@@ -503,7 +503,7 @@ function gastoDeFoto(lectura, epigrafe, ahoraMs, ctx) {
 // epigrafe = lo que escribió junto con la foto. Mismo resultado que decidir().
 export function decidirFoto({ lectura, epigrafe = "", ahoraMs = Date.now(), meta = null, charla = null, idMsg = "", conCharla = true }) {
   const ctx = contexto(meta, conCharla);
-  if (!lectura || lectura.tipo === "vacio") return { mensajes: [texto(TEXTO_FOTO_ILEGIBLE)] };
+  if (!lectura || lectura.tipo === "vacio") return { mensajes: [texto(lectura?.pdf ? TEXTO_PDF_ILEGIBLE : TEXTO_FOTO_ILEGIBLE)] };
   if (lectura.tipo === "ingreso") {
     const cuanto = lectura.monto ? ` de ${fmtMonto(lectura.monto, lectura.moneda)}` : "";
     return { mensajes: [texto(`Esto parece plata que te entró${cuanto} 💸 Por ahora anoto solo gastos: los ingresos cargalos en la app.`)] };
@@ -521,7 +521,7 @@ export function decidirFoto({ lectura, epigrafe = "", ahoraMs = Date.now(), meta
     };
   }
 
-  const antes = sinMonto ? [texto("Leí la foto pero no encontré el monto 🤔")] : [];
+  const antes = sinMonto ? [texto("Leí el comprobante pero no encontré el monto 🤔")] : [];
   const vigente = charla && charla.g && charla.paso !== "duda" && charla.vence > ahoraMs ? charla : null;
   if (vigente) {
     const sigue = guardarYEmpezar(vigente, g, idMsg, ahoraMs, ctx);

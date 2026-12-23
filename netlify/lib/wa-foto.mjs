@@ -1,7 +1,8 @@
-// Lee la foto que mandaron por WhatsApp: la baja de Meta y saca el texto con
-// el mismo lector que usa la app para los tickets (tesseract.js, en español).
-// La foto queda solo en memoria mientras se lee: no se guarda en ningún lado
-// ni se manda a otro servicio.
+// Lee la foto o el PDF que mandaron por WhatsApp: lo baja de Meta y saca el
+// texto. Fotos: con el mismo lector que usa la app para los tickets
+// (tesseract.js, en español). PDF: el texto que trae adentro (pdf.js, como
+// la app). El archivo queda solo en memoria mientras se lee: no se guarda en
+// ningún lado ni se manda a otro servicio.
 //
 // El lector tarda ~0,3 s en arrancar y queda prendido mientras la función
 // siga "caliente", así la próxima foto sale más rápido.
@@ -44,8 +45,8 @@ function obtenerLector() {
   return lector;
 }
 
-// Foto (o imagen mandada como archivo) de WhatsApp → bytes.
-export async function bajarFoto(mediaId) {
+// Foto, imagen o PDF de WhatsApp → bytes.
+export async function bajarArchivo(mediaId) {
   const auth = { Authorization: `Bearer ${process.env.WA_TOKEN}` };
   const info = await fetch(`${GRAPH}/${encodeURIComponent(mediaId)}`, { headers: auth, signal: AbortSignal.timeout(8000) });
   if (!info.ok) throw new Error(`Meta no dio la foto (${info.status})`);
@@ -78,5 +79,40 @@ export async function leerTextoDeFoto(bytes) {
     throw err;
   } finally {
     clearTimeout(reloj);
+  }
+}
+
+// Bytes de un PDF → texto, renglón por renglón (como lo vería uno). Los PDF
+// de comprobantes (Mercado Pago, bancos) traen el texto adentro; si es un
+// escaneo sin texto devuelve "".
+const MAX_PAGINAS = 3;
+export async function leerTextoDePdf(bytes) {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const carga = pdfjs.getDocument({ data: new Uint8Array(bytes), isEvalSupported: false, useSystemFonts: false, verbosity: 0 });
+  // Si se cuelga, se corta (y la lectura falla con "No pude leer ese PDF").
+  const reloj = setTimeout(() => carga.destroy(), TIEMPO_LECTURA_MS);
+  try {
+    const doc = await carga.promise;
+    const renglones = [];
+    for (let n = 1; n <= Math.min(doc.numPages, MAX_PAGINAS); n++) {
+      const pagina = await doc.getPage(n);
+      const { items } = await pagina.getTextContent();
+      // Los pedazos a la misma altura (±2 puntos) son un renglón.
+      const filas = [];
+      for (const it of items) {
+        if (!it.str?.trim()) continue;
+        const y = -it.transform[5];
+        let fila = filas.find((f) => Math.abs(f.y - y) <= 2);
+        if (!fila) filas.push((fila = { y, partes: [] }));
+        fila.partes.push({ x: it.transform[4], str: it.str });
+      }
+      filas.sort((a, b) => a.y - b.y);
+      for (const f of filas) renglones.push(f.partes.sort((a, b) => a.x - b.x).map((p) => p.str.trim()).join(" "));
+      pagina.cleanup();
+    }
+    return renglones.join("\n");
+  } finally {
+    clearTimeout(reloj);
+    carga.destroy();
   }
 }

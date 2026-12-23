@@ -168,7 +168,7 @@ export default function WhatsAppCard() {
       <h2 className="card-kicker titulo-con-info" id="titulo-whatsapp">
         Gastos por WhatsApp
         <Explicacion
-          texto="Mandale al bot «café 2500», «uber 3.800 ayer» o «netflix usd 12», uno por línea. Quedan «Sin confirmar» en Movimientos y no suman hasta que los confirmes. También lee capturas de transferencias y fotos de tickets. Audios, más adelante."
+          texto="Mandale al bot «café 2500», «uber 3.800 ayer» o «netflix usd 12», uno por línea. Quedan «Sin confirmar» en Movimientos y no suman hasta que los confirmes. También lee comprobantes de transferencias (captura o PDF) y fotos de tickets. Audios, más adelante."
           etiqueta="Más info sobre los gastos por WhatsApp"
         />
       </h2>

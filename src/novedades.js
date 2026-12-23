@@ -7,7 +7,7 @@ export const NOVEDADES = [
     fecha: "2026-12-23",
     icono: "ph ph-camera",
     titulo: "Tarito lee tus comprobantes",
-    texto: "Mandale a Tarito la captura de una transferencia o la foto de un ticket: lee el monto, a quién y cuándo, te muestra lo que entendió y lo anota cuando le decís que sí.",
+    texto: "Mandale a Tarito el comprobante de una transferencia (captura o PDF) o la foto de un ticket: lee el monto, a quién y cuándo, te muestra lo que entendió y lo anota cuando le decís que sí.",
   },
   {
     id: "2026-12-22-tarito",

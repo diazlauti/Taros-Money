@@ -17,14 +17,14 @@
 //   WA_SCRIPT_URL    URL de la implementación "Aplicación web" del Apps Script
 //   WA_SECRET        clave larga inventada, la misma que en el Apps Script
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { bajarFoto, leerTextoDeFoto } from "../lib/wa-foto.mjs";
+import { bajarArchivo, leerTextoDeFoto, leerTextoDePdf } from "../lib/wa-foto.mjs";
 import { leerMensaje } from "../lib/wa-texto.mjs";
 import { textoVinculado } from "../lib/wa-tarito.mjs";
 import {
   TEXTO_COLA_LLENA,
   TEXTO_ERROR,
   TEXTO_FOTO_ILEGIBLE,
-  TEXTO_FOTO_PDF,
+  TEXTO_PDF_ILEGIBLE,
   TEXTO_NO_VINCULADO,
   decidir,
   decidirFoto,
@@ -40,15 +40,17 @@ const GRAPH = "https://graph.facebook.com/v23.0";
 
 // ------------ Meta y Apps Script ------------
 
-// Foto → lo que dice el comprobante, o null si no se pudo bajar o leer.
-async function leerFoto(mediaId, ahoraMs) {
+// Foto o PDF → lo que dice el comprobante, o null si no se pudo bajar o leer.
+async function leerFoto(mediaId, esPdf, ahoraMs) {
   const inicio = Date.now();
   try {
-    const leido = leerComprobante(await leerTextoDeFoto(await bajarFoto(mediaId)), ahoraMs);
-    console.log(`WhatsApp: foto leída en ${Date.now() - inicio} ms (${leido.tipo})`);
+    const bytes = await bajarArchivo(mediaId);
+    const texto = esPdf ? await leerTextoDePdf(bytes) : await leerTextoDeFoto(bytes);
+    const leido = { ...leerComprobante(texto, ahoraMs), pdf: esPdf };
+    console.log(`WhatsApp: ${esPdf ? "PDF leído" : "foto leída"} en ${Date.now() - inicio} ms (${leido.tipo})`);
     return leido;
   } catch (err) {
-    console.error("No pude leer la foto:", err?.message || err);
+    console.error(`No pude leer ${esPdf ? "el PDF" : "la foto"}:`, err?.message || err);
     return null;
   }
 }
@@ -252,19 +254,16 @@ async function procesar(mensaje, phoneNumberId) {
   // se presenta antes de que escriba nada.
   const bienvenida = mensaje.type === "request_welcome";
 
-  // Foto de un comprobante (o una imagen mandada como archivo).
-  const esImagen = mensaje.type === "document" && /^image\//.test(mensaje.document?.mime_type || "");
-  const foto = mensaje.type === "image" ? mensaje.image : esImagen ? mensaje.document : null;
+  // Foto o PDF de un comprobante (una imagen también puede llegar como archivo).
+  const tipoDoc = mensaje.type === "document" ? String(mensaje.document?.mime_type || "") : "";
+  const esPdf = /pdf/i.test(tipoDoc);
+  const foto = mensaje.type === "image" ? mensaje.image : /^image\//.test(tipoDoc) || esPdf ? mensaje.document : null;
   // Se empieza a leer ya, a la par del pedido al Apps Script de más abajo.
-  const lecturaFoto = foto?.id ? leerFoto(foto.id, ahoraMs) : null;
-  if (mensaje.type === "document" && /pdf/i.test(mensaje.document?.mime_type || "")) {
-    await responder(TEXTO_FOTO_PDF);
-    return;
-  }
+  const lecturaFoto = foto?.id ? leerFoto(foto.id, esPdf, ahoraMs) : null;
 
   if (mensaje.type !== "text" && !boton && !bienvenida && !lecturaFoto) {
     const queEs = mensaje.type === "audio" ? "audios" : "eso";
-    await responder(`Por ahora leo texto y fotos de comprobantes, todavía no ${queEs}. Mandame algo como «café 2500».`);
+    await responder(`Por ahora leo texto y comprobantes (fotos o PDF), todavía no ${queEs}. Mandame algo como «café 2500».`);
     return;
   }
 
@@ -304,7 +303,7 @@ async function procesar(mensaje, phoneNumberId) {
   if (estado.estado === "error") return responder(TEXTO_ERROR);
 
   const lectura = lecturaFoto ? await lecturaFoto : null;
-  if (lecturaFoto && !lectura) return responder(TEXTO_FOTO_ILEGIBLE);
+  if (lecturaFoto && !lectura) return responder(esPdf ? TEXTO_PDF_ILEGIBLE : TEXTO_FOTO_ILEGIBLE);
   const res = (lectura ? decidirFoto : decidir)({
     texto: textoMsg,
     boton,
