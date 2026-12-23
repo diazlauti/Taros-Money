@@ -139,6 +139,28 @@ function buscarDestino(lineas) {
   return "";
 }
 
+// En el detalle de un movimiento (Mercado Pago y otras apps) el nombre va
+// arriba del tipo: "Spotify" / "Pago".
+const SOLO_TIPO = /^(?:pago|compra|pago\s+con\s+qr|pago\s+de\s+servicios?|suscripci[oó]n|d[eé]bito\s+autom[aá]tico)$/i;
+function nombreArribaDelTipo(lineas) {
+  for (let i = 1; i < lineas.length; i++) {
+    if (!SOLO_TIPO.test(lineas[i].replace(/[^\p{L}\s]/gu, "").trim())) continue;
+    const n = comoNombre(sinIcono(lineas[i - 1]));
+    if (n) return n;
+  }
+  return "";
+}
+
+// La categoría que ya trae el comprobante ("Categoría" / "Suscripciones").
+function categoriaDelComprobante(lineas) {
+  const i = lineas.findIndex((l) => /^categor[ií]a\b/i.test(l));
+  if (i < 0) return "";
+  const enLinea = lineas[i].replace(/^categor[ií]a\s*:?\s*/i, "");
+  const t = (enLinea || lineas[i + 1] || "").replace(/[^\p{L}\s]/gu, " ").replace(/\s+/g, " ").trim();
+  // Sin las letras sueltas que deja el ícono de al lado ("Suscripciones CC").
+  return t.split(" ").filter((p) => p.length > 2 && p !== p.toUpperCase()).slice(0, 3).join(" ");
+}
+
 // Banco o billetera de donde salió la plata: el que aparece en la parte de
 // "De" / "Origen"; si no hay, el primero que aparezca (suele ser el logo de
 // arriba) siempre que no esté solo en la parte de "Para".
@@ -155,7 +177,8 @@ function buscarOrigen(lineas) {
     if (b) return b;
   }
   const hasta = iDestino >= 0 ? iDestino : Math.min(lineas.length, 4);
-  return enTramo(0, hasta);
+  // "Dinero disponible" (antes y después) solo lo dice Mercado Pago.
+  return enTramo(0, hasta) || (/dinero\s+(?:disponible|en\s+cuenta)/i.test(lineas.join(" ")) ? "Mercado Pago" : "");
 }
 
 const DIA_MS = 864e5;
@@ -176,8 +199,11 @@ function fechaValida(a, mes, d, hoy) {
 function buscarFecha(texto, hoy) {
   const anioHoy = Number(hoy.slice(0, 4));
   const hallada = (fecha, m) => ({ fecha, fin: m.index + m[0].length });
-  for (const m of texto.matchAll(/\b(\d{1,2})\s*(?:de\s+|[/.-]\s*)?([a-záé]{3,10})\.?\s*(?:de\s+|del\s+|[/.-]\s*)?(\d{4})?\b/gi)) {
-    const mes = MESES[normalizar(m[2]).slice(0, 3)];
+  for (const m of texto.matchAll(/\b(\d{1,2})\s*(?:de\s+|[/.-]\s*)?([a-záé0]{3,10})\.?\s*(?:de\s+|del\s+|[/.-]\s*)?(\d{4})?\b/gi)) {
+    // El lector a veces lee la "o" como cero ("14/no0v").
+    const palabra = normalizar(m[2]).replace(/0/g, "o").replace(/(.)\1+/g, "$1");
+    if (!/^\p{L}+$/u.test(palabra)) continue;
+    const mes = MESES[palabra.slice(0, 3)];
     if (!mes) continue;
     // Sin año: el de hoy, o el anterior si quedaría en el futuro (comprobante de diciembre leído en enero).
     let f = fechaValida(m[3] ? Number(m[3]) : anioHoy, mes, Number(m[1]), hoy);
@@ -278,7 +304,7 @@ export function leerComprobante(texto, ahoraMs = Date.now()) {
   } else if (tipo === "transferencia") {
     descripcion = destino ? `Transferencia a ${destino}` : "Transferencia";
   } else {
-    descripcion = destino;
+    descripcion = destino || nombreArribaDelTipo(lineas) || leerTicket(todo).comercio;
   }
 
   return {
@@ -286,6 +312,7 @@ export function leerComprobante(texto, ahoraMs = Date.now()) {
     monto: monto > 0 ? Math.round(monto * 100) / 100 : null,
     moneda,
     descripcion: descripcion.slice(0, 80),
+    categoria: categoriaDelComprobante(lineas),
     destino,
     origen,
     fecha,
