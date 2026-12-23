@@ -264,6 +264,19 @@ export default async (req) => {
     if (token && url.searchParams.get("hub.mode") === "subscribe" && iguales(url.searchParams.get("hub.verify_token") || "", token)) {
       return new Response(url.searchParams.get("hub.challenge") || "", { status: 200 });
     }
+    // Diagnóstico: ¿el token sirve para este número? No devuelve ningún secreto.
+    const diag = url.searchParams.get("diag") || "";
+    if (/^\d{10,20}$/.test(diag)) {
+      try {
+        const r = await fetch(`${GRAPH}/${diag}?fields=display_phone_number,verified_name,name_status,status,quality_rating`, {
+          headers: { Authorization: `Bearer ${process.env.WA_TOKEN}` },
+          signal: AbortSignal.timeout(8000),
+        });
+        return new Response(JSON.stringify({ status: r.status, respuesta: await r.json() }), { status: 200 });
+      } catch (err) {
+        return new Response(JSON.stringify({ falla: String(err?.message || err) }), { status: 200 });
+      }
+    }
     return new Response("No", { status: 403 });
   }
   if (req.method !== "POST") return new Response("No", { status: 405 });
