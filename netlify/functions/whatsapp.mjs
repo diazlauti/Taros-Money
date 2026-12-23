@@ -122,6 +122,7 @@ async function contestarUno(phoneNumberId, para, mensaje) {
       cuerpo = res.ok ? "" : await res.text();
     }
     if (!res.ok) console.error("WhatsApp no aceptó la respuesta:", res.status, cuerpo.slice(0, 300));
+    else console.log(`WhatsApp: respuesta enviada (${mensaje.tipo})`);
     return res.ok;
   } catch (err) {
     console.error("No pude contestar por WhatsApp:", err?.message || err);
@@ -218,6 +219,7 @@ async function procesar(mensaje, phoneNumberId) {
 
   // Qué categorías y cuentas tiene, y si había algo a medio armar.
   const estado = await pedirAlScript({ accion: "leer", tel });
+  console.log(`WhatsApp: Apps Script contestó «${estado.estado}»`);
   if (estado.estado === "no_vinculado") return contestar(phoneNumberId, mensaje.from, TEXTO_NO_VINCULADO);
   if (estado.estado === "error") return contestar(phoneNumberId, mensaje.from, TEXTO_ERROR);
 
@@ -294,6 +296,10 @@ export default async (req) => {
     for (const cambio of entrada.changes || []) {
       const valor = cambio.value || {};
       const phoneNumberId = valor.metadata?.phone_number_id;
+      // Si Meta no pudo entregar una respuesta, avisa acá (llega después, aparte).
+      for (const st of valor.statuses || []) {
+        if (st.status === "failed") console.error("WhatsApp no entregó una respuesta:", JSON.stringify(st.errors || []).slice(0, 300));
+      }
       for (const mensaje of valor.messages || []) {
         if (phoneNumberId && mensaje.from) tareas.push(procesar(mensaje, phoneNumberId));
       }
