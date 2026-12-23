@@ -17,6 +17,7 @@ export function saludo() {
   return (
     `¡Hola! Soy *${BOT}* ${E.brote}, el taro de Taros Money ${E.violeta}\n\n` +
     `Mandame un gasto y lo anoto. Por ejemplo:\n${EJEMPLOS}\n\n` +
+    "📸 También podés mandarme el comprobante de una transferencia (captura o PDF) o la foto de un ticket.\n\n" +
     "Si me falta algo te pregunto, y antes de anotarlo te muestro cómo queda."
   );
 }
@@ -47,13 +48,15 @@ export function menu(intro = `¿En qué te doy una mano? ${E.mostaza}`) {
 const TEXTOS_MENU = {
   "ayuda:gasto":
     `Escribime qué fue y cuánto, como se lo dirías a un amigo ${E.brote}\n\n${EJEMPLOS}\n\n` +
-    "Varios juntos: uno por línea en el mismo mensaje. Si me olvido de algo, te pregunto.",
+    "Varios juntos: uno por línea en el mismo mensaje. Si me olvido de algo, te pregunto.\n\n" +
+    "📸 ¿Tenés el comprobante? Mandame la captura o el PDF de la transferencia, o la foto del ticket, y leo el monto, a quién y cuándo. Si querés, escribí abajo de la foto qué fue («alquiler»).",
   "ayuda:entiendo":
     "Esto es lo que entiendo:\n\n" +
     "📅 *Fechas:* hoy, ayer, anteayer, «el viernes», «el 15», 15/12, «5 de diciembre». Hora: «a las 22» o «14hs».\n" +
     "💵 *Monedas:* pesos por defecto; «usd 12», «12 dólares», euros, reales.\n" +
     "💳 *Cuentas:* el nombre de tu cuenta, o «efectivo», «mp», «tarjeta».\n" +
-    "🏷️ *Categorías:* la adivino (milanesa → Comida, uber → Transporte) o la escribís vos.\n\n" +
+    "🏷️ *Categorías:* la adivino (milanesa → Comida, uber → Transporte) o la escribís vos.\n" +
+    "📸 *Comprobantes:* capturas o PDF de transferencias y pagos (Mercado Pago, bancos, billeteras) y fotos de tickets.\n\n" +
     `Y cuanto más confirmás, más aprendo de tus gastos ${E.violeta}`,
   "ayuda:app":
     `Taros Money hace un montón más ${E.mostaza}\n\n` +

@@ -57,7 +57,7 @@ function aNumero(crudo) {
   return Number.isFinite(n) ? n : NaN;
 }
 
-function importesDe(linea) {
+export function importesDe(linea) {
   const res = [];
   for (const m of linea.matchAll(IMPORTE)) {
     // Una fecha (01.12.26) o una hora no son plata.

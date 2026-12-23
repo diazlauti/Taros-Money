@@ -10,6 +10,7 @@ import {
   adivinarCategoria,
   buscarCategoriaEnTexto,
   buscarCuentaEnTexto,
+  cuentaAprendida,
   elegirCategoria,
   elegirCuenta,
   fechaHoraAr,
@@ -161,7 +162,7 @@ function siguiente(charla, ahoraMs, ctx, antes = []) {
     mensaje = preguntaCuenta(g, ctx);
   } else {
     paso = "confirmar";
-    mensaje = resumen(g, ahoraMs, ctx);
+    mensaje = resumen(g, ahoraMs, ctx, g.deFoto ? `Esto leí del comprobante ${E.brote} ¿Lo anoto así?` : undefined);
   }
   return { mensajes: [...antes, mensaje], charla: { ...charla, paso, vence: ahoraMs + VENCE_CHARLA_MS } };
 }
@@ -353,13 +354,8 @@ function porBoton(id, charla, ahoraMs, ctx) {
   return siguiente(charla, ahoraMs, ctx);
 }
 
-// Respuesta a un mensaje de alguien ya vinculado.
-//   texto / boton: lo que mandó (boton = id del botón o de la fila elegida)
-//   meta: { cats, cuentas: [{ n, m }], apr } que la app dejó en el Apps Script
-//   charla: lo que estaba a medio armar (o null)
-//   conCharla: el Apps Script sabe guardar charlas (si no, se anota directo)
-// Devuelve { mensajes, charla (undefined = no cambia), guardar: { id, gastos } }.
-export function decidir({ texto: t = "", boton = "", ahoraMs = Date.now(), meta = null, charla = null, idMsg = "", conCharla = true }) {
+// Categorías, cuentas y lo aprendido de la persona.
+function contexto(meta, conCharla) {
   const ctx = {
     categorias: Array.isArray(meta?.cats) ? meta.cats.filter((c) => typeof c === "string" && c) : [],
     cuentas: Array.isArray(meta?.cuentas) ? meta.cuentas.filter((c) => c && typeof c.n === "string" && c.n) : [],
@@ -369,6 +365,17 @@ export function decidir({ texto: t = "", boton = "", ahoraMs = Date.now(), meta 
     ctx.categorias = [];
     ctx.cuentas = [];
   }
+  return ctx;
+}
+
+// Respuesta a un mensaje de alguien ya vinculado.
+//   texto / boton: lo que mandó (boton = id del botón o de la fila elegida)
+//   meta: { cats, cuentas: [{ n, m }], apr } que la app dejó en el Apps Script
+//   charla: lo que estaba a medio armar (o null)
+//   conCharla: el Apps Script sabe guardar charlas (si no, se anota directo)
+// Devuelve { mensajes, charla (undefined = no cambia), guardar: { id, gastos } }.
+export function decidir({ texto: t = "", boton = "", ahoraMs = Date.now(), meta = null, charla = null, idMsg = "", conCharla = true }) {
+  const ctx = contexto(meta, conCharla);
   // "¿Qué era?" solo espera un botón: si escribe otra cosa, se arranca de cero.
   const vigente =
     charla && charla.paso !== "duda" && (charla.g || charla.paso === "reporte") && charla.vence > ahoraMs ? charla : null;
@@ -454,6 +461,84 @@ function sinCharla(escrito, idMsg, ahoraMs, ctx, conCharla) {
   return siguiente(nuevaCharla(leido.gastos[0], idMsg), ahoraMs, ctx);
 }
 
+// ------------ Fotos de comprobantes ------------
+
+export const TEXTO_FOTO_ILEGIBLE = `No pude leer nada en la foto 🤔 Probá con una captura del comprobante (mejor que una foto de la pantalla) o escribime el gasto, por ejemplo «café 2500».`;
+export const TEXTO_PDF_ILEGIBLE = "No pude leer ese PDF 🤔 Si es un escaneo o tiene contraseña, mandame una captura del comprobante o escribime el gasto, por ejemplo «café 2500».";
+
+// Lo leído del comprobante (wa-comprobante.mjs) + lo que escribió abajo de la
+// foto ("alquiler", "con galicia") → gasto para la charla.
+function gastoDeFoto(lectura, epigrafe, ahoraMs, ctx) {
+  const escrito = epigrafe ? leerGasto(epigrafe, ahoraMs, ctx) : null;
+  const descEscrita = escrito && escrito.descripcion !== DESCRIPCION_VACIA ? escrito.descripcion : "";
+  const descripcion = descEscrita || lectura.descripcion || DESCRIPCION_VACIA;
+  const monto = lectura.monto > 0 ? lectura.monto : escrito?.monto > 0 ? escrito.monto : null;
+  // Una transferencia va a la categoría "Transferencias" si la tiene (y no aprendió otra).
+  const deTransferencias = lectura.tipo === "transferencia" ? ctx.categorias.find((c) => normalizar(c).startsWith("transferencia")) : "";
+  const categoria = escrito?.categoria || adivinarCategoria(descripcion, ctx.categorias, ctx.aprendidos) || deTransferencias || "";
+  const cuenta =
+    escrito?.cuenta ||
+    (lectura.origen ? elegirCuenta(lectura.origen, ctx.cuentas) : "") ||
+    cuentaAprendida(descripcion, ctx.cuentas, ctx.aprendidos) ||
+    (ctx.cuentas.length === 1 ? ctx.cuentas[0].n : "");
+  const hoy = fechaHoraAr(ahoraMs);
+  const fecha = lectura.fecha || hoy.fecha;
+  const hora = lectura.hora || (fecha === hoy.fecha ? hoy.hora : "12:00");
+  return {
+    monto,
+    moneda: lectura.moneda || "ARS",
+    descripcion,
+    fecha,
+    hora,
+    conHora: !!lectura.hora || fecha === hoy.fecha,
+    // Si la foto no traía fecha se toma la de hoy y se avisa en el resumen.
+    // También si es de hace más de un mes (¿la leyó bien?).
+    fechaDudosa: !lectura.fecha || fecha < fechaHoraAr(ahoraMs, 31).fecha,
+    categoria,
+    cuenta,
+    deFoto: true,
+  };
+}
+
+// Respuesta a una foto. lectura = leerComprobante(texto de la foto);
+// epigrafe = lo que escribió junto con la foto. Mismo resultado que decidir().
+export function decidirFoto({ lectura, epigrafe = "", ahoraMs = Date.now(), meta = null, charla = null, idMsg = "", conCharla = true }) {
+  const ctx = contexto(meta, conCharla);
+  if (!lectura || lectura.tipo === "vacio") return { mensajes: [texto(lectura?.pdf ? TEXTO_PDF_ILEGIBLE : TEXTO_FOTO_ILEGIBLE)] };
+  if (lectura.tipo === "ingreso") {
+    const cuanto = lectura.monto ? ` de ${fmtMonto(lectura.monto, lectura.moneda)}` : "";
+    return { mensajes: [texto(`Esto parece plata que te entró${cuanto} 💸 Por ahora anoto solo gastos: los ingresos cargalos en la app.`)] };
+  }
+
+  const g = gastoDeFoto(lectura, epigrafe, ahoraMs, ctx);
+  const sinMonto = !(g.monto > 0);
+
+  // Apps Script viejo (sin charlas): se anota directo si tiene monto.
+  if (!conCharla) {
+    if (sinMonto) return { mensajes: [texto(`No encontré el monto en la foto 🤔 Escribime el gasto, por ejemplo «${g.descripcion === DESCRIPCION_VACIA ? "café" : g.descripcion} 2500».`)] };
+    return {
+      mensajes: [texto(`¡Anotado! ${E.violeta} ${lineaGasto(g)}\n\nConfirmalo en la app: ${LINK_REVISAR}`)],
+      guardar: { id: idMsg, gastos: [gastoFinal(g)] },
+    };
+  }
+
+  const antes = sinMonto ? [texto("Leí el comprobante pero no encontré el monto 🤔")] : [];
+  const vigente = charla && charla.g && charla.paso !== "duda" && charla.vence > ahoraMs ? charla : null;
+  if (vigente) {
+    const sigue = guardarYEmpezar(vigente, g, idMsg, ahoraMs, ctx);
+    return { ...sigue, mensajes: [...antes, ...sigue.mensajes] };
+  }
+  return siguiente(nuevaCharla(g, idMsg), ahoraMs, ctx, antes);
+}
+
 export const TEXTO_COLA_LLENA = `Tenés muchos gastos esperando. Abrí la app para que entren y después seguí mandando.\n${LINK_REVISAR}`;
 export const TEXTO_ERROR = "Uy, ahora no pude 😓 Probá de nuevo en un rato.";
-export const TEXTO_NO_VINCULADO = `¡Hola! Soy *${BOT}* ${E.brote}, el taro de Taros Money ${E.violeta}\n\nPara anotar tus gastos, primero conectá este WhatsApp desde la app: Configuración › Gastos › WhatsApp.\n${URL_APP}`;
+// Escribió alguien cuyo WhatsApp no está conectado a ninguna cuenta (no se
+// puede saber si tiene cuenta en la app: el número no se guarda).
+export const TEXTO_NO_VINCULADO =
+  `¡Hola! Soy *${BOT}* ${E.brote}, el taro de Taros Money ${E.violeta}\n\n` +
+  "Todavía no conozco este WhatsApp, así que no puedo anotar nada 😅 Para usarme:\n\n" +
+  `1️⃣ Si no tenés cuenta, creala gratis (entrás con Google): ${URL_APP}\n` +
+  "2️⃣ En la app, andá a Configuración › Gastos › WhatsApp y tocá «Vincular WhatsApp».\n" +
+  "3️⃣ Mandame el mensaje con el código que te arma la app, y listo.\n\n" +
+  "Si ya lo habías vinculado, puede que se haya desconectado: hacé el paso 2 de nuevo.";
