@@ -3,6 +3,13 @@
 // se reutilizan ids: con eso se sabe cuáles ya leyó cada uno).
 export const NOVEDADES = [
   {
+    id: "2026-12-23-tarito-fotos",
+    fecha: "2026-12-23",
+    icono: "ph ph-camera",
+    titulo: "Tarito lee tus comprobantes",
+    texto: "Mandale a Tarito la captura de una transferencia o la foto de un ticket: lee el monto, a quién y cuándo, te muestra lo que entendió y lo anota cuando le decís que sí.",
+  },
+  {
     id: "2026-12-22-tarito",
     fecha: "2026-12-22",
     icono: "ph ph-whatsapp-logo",

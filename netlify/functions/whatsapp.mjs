@@ -17,16 +17,41 @@
 //   WA_SCRIPT_URL    URL de la implementación "Aplicación web" del Apps Script
 //   WA_SECRET        clave larga inventada, la misma que en el Apps Script
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { bajarFoto, leerTextoDeFoto } from "../lib/wa-foto.mjs";
 import { leerMensaje } from "../lib/wa-texto.mjs";
 import { textoVinculado } from "../lib/wa-tarito.mjs";
-import { TEXTO_COLA_LLENA, TEXTO_ERROR, TEXTO_NO_VINCULADO, decidir, fmtMonto } from "../lib/wa-charla.mjs";
+import {
+  TEXTO_COLA_LLENA,
+  TEXTO_ERROR,
+  TEXTO_FOTO_ILEGIBLE,
+  TEXTO_FOTO_PDF,
+  TEXTO_NO_VINCULADO,
+  decidir,
+  decidirFoto,
+  fmtMonto,
+} from "../lib/wa-charla.mjs";
+import { leerComprobante } from "../lib/wa-comprobante.mjs";
 
 export { leerGasto, leerMensaje, leerNumero, leerFechaHora } from "../lib/wa-texto.mjs";
-export { decidir, fmtMonto } from "../lib/wa-charla.mjs";
+export { decidir, decidirFoto, fmtMonto } from "../lib/wa-charla.mjs";
+export { leerComprobante } from "../lib/wa-comprobante.mjs";
 
 const GRAPH = "https://graph.facebook.com/v23.0";
 
 // ------------ Meta y Apps Script ------------
+
+// Foto → lo que dice el comprobante, o null si no se pudo bajar o leer.
+async function leerFoto(mediaId, ahoraMs) {
+  const inicio = Date.now();
+  try {
+    const leido = leerComprobante(await leerTextoDeFoto(await bajarFoto(mediaId)), ahoraMs);
+    console.log(`WhatsApp: foto leída en ${Date.now() - inicio} ms (${leido.tipo})`);
+    return leido;
+  } catch (err) {
+    console.error("No pude leer la foto:", err?.message || err);
+    return null;
+  }
+}
 
 function iguales(a, b) {
   const x = Buffer.from(String(a));
@@ -227,15 +252,25 @@ async function procesar(mensaje, phoneNumberId) {
   // se presenta antes de que escriba nada.
   const bienvenida = mensaje.type === "request_welcome";
 
-  if (mensaje.type !== "text" && !boton && !bienvenida) {
-    const queEs = mensaje.type === "audio" ? "audios" : mensaje.type === "image" ? "fotos" : "eso";
-    await responder(`Por ahora solo leo texto, todavía no ${queEs}. Mandame algo como «café 2500».`);
+  // Foto de un comprobante (o una imagen mandada como archivo).
+  const esImagen = mensaje.type === "document" && /^image\//.test(mensaje.document?.mime_type || "");
+  const foto = mensaje.type === "image" ? mensaje.image : esImagen ? mensaje.document : null;
+  // Se empieza a leer ya, a la par del pedido al Apps Script de más abajo.
+  const lecturaFoto = foto?.id ? leerFoto(foto.id, ahoraMs) : null;
+  if (mensaje.type === "document" && /pdf/i.test(mensaje.document?.mime_type || "")) {
+    await responder(TEXTO_FOTO_PDF);
     return;
   }
 
-  const textoMsg = boton ? "" : bienvenida ? "hola" : String(mensaje.text?.body || "");
+  if (mensaje.type !== "text" && !boton && !bienvenida && !lecturaFoto) {
+    const queEs = mensaje.type === "audio" ? "audios" : "eso";
+    await responder(`Por ahora leo texto y fotos de comprobantes, todavía no ${queEs}. Mandame algo como «café 2500».`);
+    return;
+  }
+
+  const textoMsg = boton || lecturaFoto ? "" : bienvenida ? "hola" : String(mensaje.text?.body || "");
   // Vincular y desvincular no dependen de la charla.
-  if (!boton) {
+  if (!boton && !lecturaFoto) {
     const leido = leerMensaje(textoMsg, ahoraMs);
     if (leido.tipo === "vincular") {
       const r = await pedirAlScript({ accion: "vincular", tel, fin: String(mensaje.from).slice(-4), codigo: leido.codigo });
@@ -268,9 +303,13 @@ async function procesar(mensaje, phoneNumberId) {
   if (estado.estado === "no_vinculado") return responder(TEXTO_NO_VINCULADO);
   if (estado.estado === "error") return responder(TEXTO_ERROR);
 
-  const res = decidir({
+  const lectura = lecturaFoto ? await lecturaFoto : null;
+  if (lecturaFoto && !lectura) return responder(TEXTO_FOTO_ILEGIBLE);
+  const res = (lectura ? decidirFoto : decidir)({
     texto: textoMsg,
     boton,
+    lectura,
+    epigrafe: String(foto?.caption || ""),
     ahoraMs,
     meta: estado.meta || null,
     charla: estado.charla || null,

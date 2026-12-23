@@ -49,3 +49,9 @@
 # Función que manda los avisos push (la llama el Apps Script).
 [functions]
   directory = "netlify/functions"
+
+# El bot de WhatsApp lee fotos con tesseract.js (el mismo lector de la app):
+# hay que sumarle a mano el diccionario en español y los .wasm del lector,
+# que Netlify no detecta solo.
+[functions.whatsapp]
+  included_files = ["public/ocr/spa.traineddata.gz", "node_modules/tesseract.js-core/*.wasm"]
