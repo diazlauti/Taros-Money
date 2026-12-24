@@ -382,3 +382,17 @@ export function leerComprobante(texto, ahoraMs = Date.now()) {
     hora,
   };
 }
+
+// Para los registros de Netlify: qué tipo de comprobante era, de qué banco
+// parecía y qué no se encontró. Sin montos, nombres ni nada de la persona,
+// así se ve qué formatos fallan sin guardar el comprobante.
+export function registroDeLectura(leido) {
+  if (!leido || leido.tipo === "vacio") return "no se leyó nada";
+  const falto = [];
+  if (!(leido.monto > 0)) falto.push("monto");
+  if (!leido.fecha) falto.push("fecha");
+  if (!leido.hora) falto.push("hora");
+  if (leido.tipo === "transferencia" ? !leido.destino : !leido.descripcion) falto.push(leido.tipo === "transferencia" ? "destino" : "comercio");
+  if (leido.tipo !== "ingreso" && !leido.origen) falto.push("banco");
+  return `${leido.tipo} · ${leido.origen || "banco desconocido"} · ${falto.length ? `faltó: ${falto.join(", ")}` : "completo"}`;
+}

@@ -30,7 +30,7 @@ import {
   decidirFoto,
   fmtMonto,
 } from "../lib/wa-charla.mjs";
-import { leerComprobante } from "../lib/wa-comprobante.mjs";
+import { leerComprobante, registroDeLectura } from "../lib/wa-comprobante.mjs";
 
 export { leerGasto, leerMensaje, leerNumero, leerFechaHora } from "../lib/wa-texto.mjs";
 export { decidir, decidirFoto, fmtMonto } from "../lib/wa-charla.mjs";
@@ -47,7 +47,7 @@ async function leerFoto(mediaId, esPdf, ahoraMs) {
     const bytes = await bajarArchivo(mediaId);
     const texto = esPdf ? await leerTextoDePdf(bytes) : await leerTextoDeFoto(bytes);
     const leido = { ...leerComprobante(texto, ahoraMs), pdf: esPdf };
-    console.log(`WhatsApp: ${esPdf ? "PDF leído" : "foto leída"} en ${Date.now() - inicio} ms (${leido.tipo})`);
+    console.log(`WhatsApp: ${esPdf ? "PDF leído" : "foto leída"} en ${Date.now() - inicio} ms (${registroDeLectura(leido)})`);
     return leido;
   } catch (err) {
     console.error(`No pude leer ${esPdf ? "el PDF" : "la foto"}:`, err?.message || err);
@@ -316,6 +316,13 @@ async function procesar(mensaje, phoneNumberId) {
     // El Apps Script viejo (antes de las charlas) no contesta v: 2.
     conCharla: Number(estado.v) >= 2,
   });
+
+  // Si corrigen algo de un comprobante, queda en los registros qué campo y de
+  // qué banco parecía, para saber qué formatos lee mal (sin datos de la persona).
+  const gFoto = estado.charla?.g;
+  if (boton.startsWith("cambiar:") && gFoto?.deFoto) {
+    console.log(`WhatsApp: corrigieron «${boton.slice(8)}» en un comprobante (${gFoto.leidoDe || "banco desconocido"})`);
+  }
 
   if (res.reporte) {
     const ok = await mandarReporte(res.reporte, String(mensaje.from).slice(-4));
