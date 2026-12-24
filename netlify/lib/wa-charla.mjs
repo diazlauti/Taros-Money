@@ -475,7 +475,10 @@ function gastoDeFoto(lectura, epigrafe, ahoraMs, ctx) {
   const monto = lectura.monto > 0 ? lectura.monto : escrito?.monto > 0 ? escrito.monto : null;
   // Una transferencia va a la categoría "Transferencias" si la tiene (y no aprendió otra).
   const deTransferencias = lectura.tipo === "transferencia" ? ctx.categorias.find((c) => normalizar(c).startsWith("transferencia")) : "";
-  const categoria = escrito?.categoria || adivinarCategoria(descripcion, ctx.categorias, ctx.aprendidos) || deTransferencias || "";
+  // La que trae el comprobante ("Suscripciones" en Mercado Pago) solo si la persona tiene una parecida.
+  const delComprobante = lectura.categoria ? elegirCategoria(lectura.categoria, ctx.categorias) : "";
+  const categoria =
+    escrito?.categoria || adivinarCategoria(descripcion, ctx.categorias, ctx.aprendidos) || delComprobante || deTransferencias || "";
   const cuenta =
     escrito?.cuenta ||
     (lectura.origen ? elegirCuenta(lectura.origen, ctx.cuentas) : "") ||
