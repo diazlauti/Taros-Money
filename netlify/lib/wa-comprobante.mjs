@@ -86,14 +86,16 @@ const BANCOS = [
 
 // Plata que entró, no que salió: el bot por ahora anota solo gastos.
 const ES_INGRESO =
-  /te\s+(transfiri[oó]|transfirieron|envi[oó]|enviaron|pag[oó]|pagaron|mand[oó]|mandaron)|recibiste|transferencia\s+recibida|dinero\s+recibido|ingres[oó]\s+dinero|cobraste/i;
+  /te\s+(transfiri[oó]|transfirieron|envi[oó]|enviaron|pag[oó]|pagaron|mand[oó]|mandaron)|recibiste|transferencia\s+recibida|tipo\s*:?\s*recibida|dinero\s+recibido|ingres[oó]\s+dinero|cobraste/i;
+// Pago de un servicio (luz, celular, etc.), aunque abajo diga "Pagos y Transferencias".
+const ES_PAGO_SERVICIO = /comprobante\s+de\s+pago|pago\s+de\s+servicios?|pago\s*mis\s*cuentas|^(?:empresa|ente)\b/im;
 const ES_TRANSFERENCIA = /transfer|enviaste|le\s+mandaste|env[ií]o\s+de\s+dinero|cvu|cbu|alias/i;
 
 // Etiquetas que van antes del nombre de quien recibe (en la misma línea o en
 // la de abajo). "A" y "De" sueltas solo cuentan solas en la línea o con ":"
 // ("a las 18:42" o "de diciembre" no son etiquetas).
 const ETIQUETA_DESTINO =
-  /^(?:para|a(?=\s*:|\s*$)|destinatario|beneficiario|destino|cuenta\s+destino|titular(?:\s+de\s+la)?(?:\s+cuenta)?\s+destino|nombre(?:\s+del)?\s+(?:destinatario|beneficiario)|enviado\s+a|transferido\s+a|le\s+transferiste\s+a|le\s+enviaste\s+a|env[ií]o\s+de\s+dinero\s+a|enviaste\s+dinero\s+a|comercio)\b\s*[:.-]?\s*(.*)$/i;
+  /^(?:para|a(?=\s*:|\s*$)|destinatario|beneficiario|destino|cuenta\s+destino|titular(?:\s+de\s+la)?(?:\s+cuenta)?\s+destino|nombre(?:\s+del)?\s+(?:destinatario|beneficiario)|enviado\s+a|transferido\s+a|le\s+transferiste\s+a|le\s+enviaste\s+a|env[ií]o\s+de\s+dinero\s+a|enviaste\s+dinero\s+a|comercio|empresa|ente)\b\s*[:.-]?\s*(.*)$/i;
 const ETIQUETA_ORIGEN = /^(?:de(?=\s*:|\s*$)|desde|origen|cuenta\s+origen|ordenante|remitente|titular(?:\s+de\s+la)?(?:\s+cuenta)?\s+origen|pagador)\b\s*[:.-]?\s*(.*)$/i;
 // En la misma oración: "Transferiste $ 15.300 a Juan Pérez", "Pagaste $ 2.000 a Kiosco".
 const FRASE_DESTINO = /(?:transferiste|enviaste|le\s+mandaste|pagaste|le\s+pagaste)\b[^\n]*?\s(?:a|para)\s+([^\n$]{3,60})$/im;
@@ -220,7 +222,10 @@ function buscarOrigen(lineas) {
   }
   const hasta = iDestino >= 0 ? iDestino : Math.min(lineas.length, 4);
   // "Dinero disponible" (antes y después) solo lo dice Mercado Pago.
-  return enTramo(0, hasta) || (/dinero\s+(?:disponible|en\s+cuenta)/i.test(lineas.join(" ")) ? "Mercado Pago" : "");
+  const todo = lineas.join(" ");
+  // Lo que solo dice la billetera que emitió el comprobante (texto legal al pie).
+  if (/dinero\s+(?:disponible|en\s+cuenta)/i.test(todo)) return enTramo(0, hasta) || "Mercado Pago";
+  return enTramo(0, hasta) || (/alau\s+tecnolog|\(ual[aá]\)/i.test(todo) ? "Ualá" : "");
 }
 
 const DIA_MS = 864e5;
@@ -344,9 +349,10 @@ export function leerComprobante(texto, ahoraMs = Date.now()) {
   let hora = buscarHora(donde, hallada.fin) || (renglonFecha ? buscarHora(sinOtras, -1) : "");
 
   const ingreso = ES_INGRESO.test(todo);
-  const transferencia = ES_TRANSFERENCIA.test(todo);
+  const servicio = !/comprobante\s+de\s+transferencia/i.test(todo) && ES_PAGO_SERVICIO.test(todo);
+  const transferencia = !servicio && ES_TRANSFERENCIA.test(todo);
   const ticket = ES_TICKET.test(todo);
-  let tipo = ingreso ? "ingreso" : transferencia ? "transferencia" : ticket ? "ticket" : /pagaste|pago|qr/i.test(todo) ? "pago" : "ticket";
+  let tipo = ingreso ? "ingreso" : transferencia ? "transferencia" : ticket && !servicio ? "ticket" : servicio || /pagaste|pago|qr/i.test(todo) ? "pago" : "ticket";
 
   let descripcion = "";
   if (tipo === "ticket") {
