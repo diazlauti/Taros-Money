@@ -500,6 +500,8 @@ function gastoDeFoto(lectura, epigrafe, ahoraMs, ctx) {
     categoria,
     cuenta,
     deFoto: true,
+    // Solo para los registros: de qué banco parecía (sin datos de la persona).
+    leidoDe: lectura.origen || "",
   };
 }
 
