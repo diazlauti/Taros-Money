@@ -315,6 +315,8 @@ async function procesar(mensaje, phoneNumberId) {
     idMsg: mensaje.id,
     // El Apps Script viejo (antes de las charlas) no contesta v: 2.
     conCharla: Number(estado.v) >= 2,
+    // Y el de antes de los saldos no los manda: el bot dice que abra la app.
+    saldos: estado.saldos || null,
   });
 
   // Si corrigen algo de un comprobante, queda en los registros qué campo y de
