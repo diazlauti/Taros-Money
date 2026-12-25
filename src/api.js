@@ -260,7 +260,10 @@ function porSeparado(lote) {
 }
 
 async function mandarLote(lote) {
-  if (lote.length === 1) return porSeparado(lote);
+  // Las cuentas solas también van por obtenerVarios: ahí se copian los saldos
+  // para que Tarito conteste «¿cuánto tengo?» (por ejemplo, después de editar
+  // un saldo). Es la misma ejecución de Google, no tarda más.
+  if (lote.length === 1 && lote[0].funcion !== "obtenerCuentas") return porSeparado(lote);
   let respuestas;
   try {
     respuestas = await leerSola("obtenerVarios", [lote.map((p) => [p.funcion, p.parametros])], API_LOTE);
