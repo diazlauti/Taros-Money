@@ -386,6 +386,8 @@ export default function PanelPrincipal({ tema, onCambiarTema, onCerrarSesion }) 
   }
   // Desde la tarjeta del Resumen se puede abrir Movimientos ya filtrado.
   const [filtroMovimientos, setFiltroMovimientos] = useState(() => (verInicial === "revisar" ? "revisar" : "todos"));
+  // Desde Cuentas se puede abrir Movimientos ya filtrado por una cuenta.
+  const [cuentaMovimientos, setCuentaMovimientos] = useState(null);
   const modoMails = configMails.data?.modo || "apagado";
   const planillaId = idDePlanilla(urlPlanilla.data);
 
@@ -416,6 +418,7 @@ export default function PanelPrincipal({ tema, onCambiarTema, onCerrarSesion }) 
 
   function verPendientesEnMovimientos() {
     setFiltroMovimientos("revisar");
+    setCuentaMovimientos(null);
     setActiveTab("movimientos");
   }
   const revisionMails = ultimaRevisionMails(revisionLocal, configMails.data);
@@ -672,6 +675,7 @@ export default function PanelPrincipal({ tema, onCambiarTema, onCerrarSesion }) 
   function irA(tab) {
     if (tab !== activeTab) playTic();
     setFiltroMovimientos("todos");
+    setCuentaMovimientos(null);
     setActiveTab(tab);
   }
 
@@ -811,6 +815,7 @@ export default function PanelPrincipal({ tema, onCambiarTema, onCerrarSesion }) 
                 onCambio={() => recargarMovimientos()}
                 mailsActivos={modoMails !== "apagado"}
                 filtroInicial={filtroMovimientos}
+                cuentaInicial={cuentaMovimientos}
                 revisandoMails={revisandoMails}
                 onRevisarMails={revisarMailsConBoton}
               />
@@ -823,6 +828,12 @@ export default function PanelPrincipal({ tema, onCambiarTema, onCerrarSesion }) 
                 onCambio={cuentas.recargar}
                 onCambioGeneral={recargarTodo}
                 onIrAMonedas={() => irAConfiguracion("monedas")}
+                onVerMovimientos={(nombre) => {
+                  playTic();
+                  setFiltroMovimientos("todos");
+                  setCuentaMovimientos(nombre);
+                  setActiveTab("movimientos");
+                }}
               />
             )}
 
@@ -970,6 +981,7 @@ export default function PanelPrincipal({ tema, onCambiarTema, onCerrarSesion }) 
           onIr={({ tab, filtro }) => {
             setNotisAbiertas(null);
             setFiltroMovimientos(filtro || "todos");
+            setCuentaMovimientos(null);
             setActiveTab(tab);
           }}
           onClose={() => setNotisAbiertas(null)}

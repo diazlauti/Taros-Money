@@ -16,7 +16,7 @@ import SaldoEditable from "./SaldoEditable";
 
 const VACIO = { nombre: "", saldo: "", moneda: "ARS" };
 
-export default function CuentasTab({ cuentas, monedasActivas = [], onCambio, onCambioGeneral, onIrAMonedas }) {
+export default function CuentasTab({ cuentas, monedasActivas = [], onCambio, onCambioGeneral, onIrAMonedas, onVerMovimientos }) {
   const { avisar } = useAvisos();
   const [form, setForm] = useState(VACIO);
   const [abierto, setAbierto] = useState(false);
@@ -127,6 +127,17 @@ export default function CuentasTab({ cuentas, monedasActivas = [], onCambio, onC
               <span className="texto-tenue texto-chico">
                 Se actualiza sola con los mails del banco — corregí acá si hace rato que no se actualiza.
               </span>
+            )}
+            {onVerMovimientos && (
+              <button
+                type="button"
+                className="btn btn-texto btn-alinear-inicio"
+                onClick={() => onVerMovimientos(c.nombre)}
+                aria-label={`Ver movimientos de ${c.nombre}`}
+              >
+                <i className="ph ph-list-bullets" aria-hidden="true" />
+                Ver movimientos
+              </button>
             )}
           </li>
         ))}

@@ -105,15 +105,18 @@ export function ordenar(lista, orden, monedaPorCuenta = {}, cotizaciones = {}) {
 // pesos con la cotización) menos lo que pasó después de ese día. Ej.: si el
 // lunes a las 23:59 tenías $975, el lunes dice $975. Nunca queda negativo.
 // Devuelve { "2026-10-25": 975, ... } o null si no hay cuentas cargadas.
-export function saldosPorDia(movimientos, cuentas, monedaPorCuenta = {}, cotizaciones = {}) {
+// Con «moneda» (cuando todas las cuentas son de esa moneda, ej. filtrando por
+// una cuenta en dólares) suma sin pasar a pesos.
+export function saldosPorDia(movimientos, cuentas, monedaPorCuenta = {}, cotizaciones = {}, moneda = null) {
   if (!cuentas?.length) return null;
-  let saldo = cuentas.reduce((suma, c) => suma + (aPesos(Number(c.saldo) || 0, c.moneda, cotizaciones) ?? 0), 0);
+  const aMoneda = (n, de) => (moneda ? n : aPesos(n, de, cotizaciones) ?? 0);
+  let saldo = cuentas.reduce((suma, c) => suma + aMoneda(Number(c.saldo) || 0, c.moneda), 0);
   const netoPorDia = {};
   for (const t of movimientos) {
     const fecha = (t.fecha || "").slice(0, 10);
     // Los de mails sin confirmar todavía no tocaron ninguna cuenta.
     if (!fecha || t.sinConfirmar) continue;
-    const enPesos = aPesos(conSigno(t), monedaPorCuenta[t.cuenta] || "ARS", cotizaciones) ?? 0;
+    const enPesos = aMoneda(conSigno(t), monedaPorCuenta[t.cuenta] || "ARS");
     netoPorDia[fecha] = (netoPorDia[fecha] || 0) + enPesos;
   }
   const resultado = {};
@@ -144,4 +147,28 @@ export function categoriasPresentes(lista) {
     cuenta.set(c, (cuenta.get(c) || 0) + 1);
   }
   return [...cuenta.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([c]) => c);
+}
+
+export const SIN_CUENTA = "Sin cuenta";
+
+// Cuenta de una fila (los mandados por WhatsApp sin confirmar traen la elegida en la sugerencia).
+export function cuentaDe(t) {
+  return t.cuenta || (t.sinConfirmar && t.origenMail === "WhatsApp" ? t.sugerencia?.cuenta : "") || SIN_CUENTA;
+}
+
+// Cuentas que aparecen, primero en el orden de la lista de cuentas de la
+// persona y después las que ya no existen (ej. una borrada) o «Sin cuenta».
+export function cuentasPresentes(lista, cuentas = []) {
+  const hay = new Set(lista.map(cuentaDe));
+  const propias = (cuentas || []).map((c) => c.nombre).filter((n) => hay.has(n));
+  const otras = [...hay].filter((n) => !propias.includes(n)).sort((a, b) => a.localeCompare(b, "es"));
+  return [...propias, ...otras.filter((n) => n !== SIN_CUENTA), ...(hay.has(SIN_CUENTA) ? [SIN_CUENTA] : [])];
+}
+
+// Monto entre «desde» y «hasta» (en la moneda de cada movimiento; vacío = sin límite).
+export function pasaMonto(t, desde, hasta) {
+  if (desde == null && hasta == null) return true;
+  if (t.sinMonto) return false;
+  const n = Math.abs(Number(t.monto) || 0);
+  return (desde == null || n >= desde) && (hasta == null || n <= hasta);
 }

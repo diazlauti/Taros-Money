@@ -3,6 +3,13 @@
 // se reutilizan ids: con eso se sabe cuáles ya leyó cada uno).
 export const NOVEDADES = [
   {
+    id: "2026-12-30-filtros-cuentas",
+    fecha: "2026-12-30",
+    icono: "ph ph-sliders-horizontal",
+    titulo: "Filtrá por cuenta y por monto",
+    texto: "En Movimientos › Filtros elegí una o varias cuentas y un monto desde/hasta. El saldo del día pasa a ser el de esas cuentas. En Cuentas, «Ver movimientos» te lleva directo.",
+  },
+  {
     id: "2026-12-23-tarito-fotos",
     fecha: "2026-12-23",
     icono: "ph ph-camera",
