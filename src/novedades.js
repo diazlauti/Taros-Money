@@ -10,6 +10,13 @@ export const NOVEDADES = [
     texto: "Elegí la moneda de cada meta, juntá en varias monedas a la vez y, al aportar, elegí de qué cuenta sale: se descuenta de su saldo. Si sacás plata, vuelve a la cuenta.",
   },
   {
+    id: "2026-12-25-tarito-saldos",
+    fecha: "2026-12-25",
+    icono: "ph ph-wallet",
+    titulo: "Preguntale a Tarito cuánto tenés",
+    texto: "Escribile «¿cuánto tengo?» o «saldos» y te pasa la plata de cada cuenta, con el total. También «¿cuánto me queda en mp?» para una sola.",
+  },
+  {
     id: "2026-12-23-tarito-fotos",
     fecha: "2026-12-23",
     icono: "ph ph-camera",

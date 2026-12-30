@@ -21,7 +21,7 @@ import {
   leerMonto,
   normalizar,
 } from "./wa-texto.mjs";
-import { BOT, E, charlaSuelta, graciasReporte, menu, pedidoReporte, preguntaQueEra, respuestaMenu, saludo } from "./wa-tarito.mjs";
+import { BOT, E, charlaSuelta, graciasReporte, menu, pedidoReporte, pideSaldo, preguntaQueEra, respuestaMenu, saludo } from "./wa-tarito.mjs";
 
 // Para saber si una descripción "suena a gasto" aunque la persona no tenga
 // esa categoría: un nombre de cada rubro.
@@ -42,6 +42,66 @@ export function fmtMonto(monto, moneda = "ARS") {
     maximumFractionDigits: 2,
   });
   return `${SIMBOLOS[moneda] || "$"}${texto}`;
+}
+
+const NOMBRE_MONEDA = { ARS: "pesos", USD: "dólares", EUR: "euros", BRL: "reales", CLP: "pesos chilenos" };
+
+// Como en la app: -$2.500, -US$12.
+function fmtSaldo(monto, moneda = "ARS") {
+  return monto < 0 ? `-${fmtMonto(-monto, moneda)}` : fmtMonto(monto, moneda);
+}
+
+function hace(ms) {
+  const min = Math.round(ms / 60000);
+  if (min < 2) return "recién";
+  if (min < 60) return `hace ${min} min`;
+  const horas = Math.round(min / 60);
+  if (horas < 24) return `hace ${horas} h`;
+  const dias = Math.round(horas / 24);
+  return dias === 1 ? "hace 1 día" : `hace ${dias} días`;
+}
+
+// "¿Cuánto tengo?": los saldos que la app dejó en el Apps Script la última vez
+// que se usó. Si nombra una cuenta ("¿cuánto tengo en mp?"), solo esa.
+//   saldos: { ts, c: [{ n, s, m }], cola } o null si nunca se copiaron
+export function respuestaSaldos(saldos, ahoraMs = Date.now(), pedido = "") {
+  const cuentas = Array.isArray(saldos?.c) ? saldos.c.filter((c) => c && typeof c.n === "string" && Number.isFinite(c.s)) : [];
+  if (!cuentas.length) {
+    return texto(
+      `Todavía no tengo tus saldos ${E.mostaza} Abrí la app una vez (${URL_APP}) y después preguntame de nuevo: desde ahí me los paso.`,
+    );
+  }
+  const una = pedido ? buscarCuentaEnTexto(pedido, cuentas) : null;
+  const elegidas = una ? cuentas.filter((c) => c.n === una.cuenta) : cuentas;
+  const lineas = elegidas.map((c) => `• ${c.n}: *${fmtSaldo(c.s, c.m || "ARS")}*`);
+
+  // Total por moneda, solo si hay más de una cuenta en esa moneda.
+  const totales = [];
+  if (!una) {
+    const porMoneda = new Map();
+    for (const c of cuentas) {
+      const m = c.m || "ARS";
+      const t = porMoneda.get(m) || { suma: 0, cant: 0 };
+      porMoneda.set(m, { suma: t.suma + c.s, cant: t.cant + 1 });
+    }
+    for (const [m, t] of porMoneda) {
+      if (t.cant > 1) totales.push(`Total en ${NOMBRE_MONEDA[m] || m}: *${fmtSaldo(Math.round(t.suma * 100) / 100, m)}*`);
+    }
+  }
+
+  const edad = Number(saldos.ts) > 0 ? ahoraMs - Number(saldos.ts) : null;
+  const cuando = edad === null ? "" : ` (actualizado ${hace(Math.max(0, edad))})`;
+  const titulo = una ? `💰 Saldo${cuando}:` : `💰 Tus saldos${cuando}:`;
+  const partes = [`${titulo}\n\n${lineas.join("\n")}`];
+  if (totales.length) partes.push(totales.join("\n"));
+  const cola = Number(saldos.cola) || 0;
+  if (cola > 0) {
+    partes.push(
+      `Ojo: ${cola === 1 ? "tenés 1 gasto" : `tenés ${cola} gastos`} de WhatsApp sin confirmar que todavía no ${cola === 1 ? "se restó" : "se restaron"}: ${LINK_REVISAR}`,
+    );
+  }
+  if (edad !== null && edad > 60 * 60 * 1000) partes.push("Si cambiaste algo hace poco, abrí la app y se actualiza solo.");
+  return texto(partes.join("\n\n"));
 }
 
 export const AYUDA = saludo();
@@ -324,6 +384,12 @@ function porBoton(id, charla, ahoraMs, ctx) {
   }
   if (id === "ayuda:error") return empezarReporte("error", ahoraMs);
   if (id === "ayuda:sugerencia") return empezarReporte("sugerencia", ahoraMs);
+  if (id === "saldos") {
+    const resp = respuestaSaldos(ctx.saldos, ahoraMs);
+    if (!charla?.g || charla.paso === "duda") return { mensajes: [resp] };
+    const sigue = siguiente(charla, ahoraMs, ctx);
+    return { mensajes: [resp, ...sigue.mensajes], charla: sigue.charla };
+  }
   const delMenu = respuestaMenu(id);
   if (delMenu) return { mensajes: delMenu };
   if (!charla || !charla.g) return { mensajes: [texto("Ese botón ya venció (pasó más de media hora). Mandame el gasto de nuevo.")] };
@@ -355,8 +421,9 @@ function porBoton(id, charla, ahoraMs, ctx) {
 }
 
 // Categorías, cuentas y lo aprendido de la persona.
-function contexto(meta, conCharla) {
+function contexto(meta, conCharla, saldos) {
   const ctx = {
+    saldos: saldos || null,
     categorias: Array.isArray(meta?.cats) ? meta.cats.filter((c) => typeof c === "string" && c) : [],
     cuentas: Array.isArray(meta?.cuentas) ? meta.cuentas.filter((c) => c && typeof c.n === "string" && c.n) : [],
     aprendidos: Array.isArray(meta?.apr) ? meta.apr.filter(Array.isArray) : [],
@@ -373,9 +440,10 @@ function contexto(meta, conCharla) {
 //   meta: { cats, cuentas: [{ n, m }], apr } que la app dejó en el Apps Script
 //   charla: lo que estaba a medio armar (o null)
 //   conCharla: el Apps Script sabe guardar charlas (si no, se anota directo)
+//   saldos: { ts, c: [{ n, s, m }], cola } para contestar "¿cuánto tengo?"
 // Devuelve { mensajes, charla (undefined = no cambia), guardar: { id, gastos } }.
-export function decidir({ texto: t = "", boton = "", ahoraMs = Date.now(), meta = null, charla = null, idMsg = "", conCharla = true }) {
-  const ctx = contexto(meta, conCharla);
+export function decidir({ texto: t = "", boton = "", ahoraMs = Date.now(), meta = null, charla = null, idMsg = "", conCharla = true, saldos = null }) {
+  const ctx = contexto(meta, conCharla, saldos);
   // "¿Qué era?" solo espera un botón: si escribe otra cosa, se arranca de cero.
   const vigente =
     charla && charla.paso !== "duda" && (charla.g || charla.paso === "reporte") && charla.vence > ahoraMs ? charla : null;
@@ -403,6 +471,10 @@ export function decidir({ texto: t = "", boton = "", ahoraMs = Date.now(), meta 
   if (vigente) {
     if (CANCELAR.test(escrito)) return cancelar();
     if (SOLO_AYUDA.test(escrito)) return { mensajes: [menu(), ...siguiente(vigente, ahoraMs, ctx).mensajes] };
+    // Pregunta el saldo en medio de un gasto: se contesta y se repite lo pendiente.
+    if (pideSaldo(escrito, { tieneMonto: !!leerMonto(escrito) })) {
+      return { mensajes: [respuestaSaldos(ctx.saldos, ahoraMs, escrito), ...siguiente(vigente, ahoraMs, ctx).mensajes] };
+    }
     return porTexto(escrito, vigente, idMsg, ahoraMs, ctx);
   }
 
@@ -413,6 +485,7 @@ export function decidir({ texto: t = "", boton = "", ahoraMs = Date.now(), meta 
 // Un mensaje sin nada pendiente: saludo, pregunta, reporte o gasto nuevo.
 function sinCharla(escrito, idMsg, ahoraMs, ctx, conCharla) {
   if (CANCELAR.test(escrito)) return { mensajes: [texto(`No había nada para cancelar ${E.mostaza}`)] };
+  if (pideSaldo(escrito, { tieneMonto: !!leerMonto(escrito) })) return { mensajes: [respuestaSaldos(ctx.saldos, ahoraMs, escrito)] };
   // Saludo, gracias, preguntas o reportes: no son gastos.
   const suelta = charlaSuelta(escrito, { tieneMonto: !!leerMonto(escrito) });
   if (suelta?.pedirReporte) return empezarReporte(suelta.pedirReporte, ahoraMs);

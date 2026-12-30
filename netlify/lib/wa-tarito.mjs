@@ -18,6 +18,7 @@ export function saludo() {
     `¡Hola! Soy *${BOT}* ${E.brote}, el taro de Taros Money ${E.violeta}\n\n` +
     `Mandame un gasto y lo anoto. Por ejemplo:\n${EJEMPLOS}\n\n` +
     "📸 También podés mandarme el comprobante de una transferencia (captura o PDF) o la foto de un ticket.\n\n" +
+    "💰 Y si me preguntás «¿cuánto tengo?», te digo la plata que hay en cada cuenta.\n\n" +
     "Si me falta algo te pregunto, y antes de anotarlo te muestro cómo queda."
   );
 }
@@ -35,6 +36,7 @@ export function menu(intro = `¿En qué te doy una mano? ${E.mostaza}`) {
     boton: "Ver opciones",
     filas: [
       { id: "ayuda:gasto", titulo: "Anotar un gasto", descripcion: "Cómo escribirlo para que lo entienda" },
+      { id: "saldos", titulo: "Ver mis saldos", descripcion: "La plata que tenés en cada cuenta" },
       { id: "ayuda:entiendo", titulo: "Qué entiendo", descripcion: "Fechas, monedas, cuentas y categorías" },
       { id: "ayuda:app", titulo: "Qué más hace la app", descripcion: "Mails, tickets, servicios, metas…" },
       { id: "ayuda:taros", titulo: "Los otros Taros", descripcion: "Taros Fits (gimnasio) y Taros Tools" },
@@ -56,7 +58,8 @@ const TEXTOS_MENU = {
     "💵 *Monedas:* pesos por defecto; «usd 12», «12 dólares», euros, reales.\n" +
     "💳 *Cuentas:* el nombre de tu cuenta, o «efectivo», «mp», «tarjeta».\n" +
     "🏷️ *Categorías:* la adivino (milanesa → Comida, uber → Transporte) o la escribís vos.\n" +
-    "📸 *Comprobantes:* capturas o PDF de transferencias y pagos (Mercado Pago, bancos, billeteras) y fotos de tickets.\n\n" +
+    "📸 *Comprobantes:* capturas o PDF de transferencias y pagos (Mercado Pago, bancos, billeteras) y fotos de tickets.\n" +
+    "💰 *Saldos:* «¿cuánto tengo?», «saldos» o «¿cuánto me queda en mp?».\n\n" +
     `Y cuanto más confirmás, más aprendo de tus gastos ${E.violeta}`,
   "ayuda:app":
     `Taros Money hace un montón más ${E.mostaza}\n\n` +
@@ -245,6 +248,20 @@ export function charlaSuelta(texto, { tieneMonto }) {
     };
   }
   return null;
+}
+
+// ------------ Saldos ------------
+
+// "¿cuánto tengo?", "saldos", "cuánta plata me queda en mp", "/saldo".
+// No si habla de lo que gastó ("cuánta plata gasté") o trae un monto.
+const PIDE_SALDO =
+  /^\/saldos?\b|(?<![a-z])saldos?(?![a-z])|cuant[oa]s?\s+(?:plata|dinero|guita|tengo|me\s+queda|queda|hay)|(?:^|\s)(?:ver\s+)?(?:mis|las)\s+cuentas\s*\??$|plata\s+(?:tengo|me\s+queda|hay)/;
+
+export function pideSaldo(texto, { tieneMonto = false } = {}) {
+  const n = normalizar(texto).trim();
+  if (!n || tieneMonto) return false;
+  if (/gast|pague|anot/.test(n)) return false;
+  return PIDE_SALDO.test(n);
 }
 
 // Cuando no está claro qué quiso: ¿era un gasto, un error o una idea?
