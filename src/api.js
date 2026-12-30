@@ -441,6 +441,12 @@ export function aportarMeta(nombre, monto) {
   return escribir("aportarMeta", [nombre, monto]);
 }
 
+// Suma o saca plata de una meta: { monto, cuenta?, moneda?, sacar? }. Con
+// cuenta, se descuenta de su saldo (o vuelve, al sacar).
+export function moverMeta(nombre, mov) {
+  return escribir("moverMeta", [nombre, mov]);
+}
+
 // --- Suscripciones (pestaña "Suscripciones") ---
 
 export function getSuscripciones() {

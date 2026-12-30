@@ -3,6 +3,13 @@
 // se reutilizan ids: con eso se sabe cuáles ya leyó cada uno).
 export const NOVEDADES = [
   {
+    id: "2026-12-30-metas-monedas",
+    fecha: "2026-12-30",
+    icono: "ph ph-target",
+    titulo: "Metas en dólares y desde una cuenta",
+    texto: "Elegí la moneda de cada meta, juntá en varias monedas a la vez y, al aportar, elegí de qué cuenta sale: se descuenta de su saldo. Si sacás plata, vuelve a la cuenta.",
+  },
+  {
     id: "2026-12-25-tarito-saldos",
     fecha: "2026-12-25",
     icono: "ph ph-wallet",
