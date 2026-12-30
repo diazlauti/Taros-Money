@@ -1364,6 +1364,30 @@ background: var(--color-accent);
 transition: width var(--dur-slow) var(--ease-bounce);
 }
 
+/* --- Metas: lo ahorrado por moneda, la cuenta y las acciones --- */
+
+.meta-detalle {
+display: flex;
+flex-wrap: wrap;
+gap: var(--space-1) var(--space-3);
+margin: 0;
+}
+
+.meta-detalle i {
+vertical-align: -0.1em;
+}
+
+.meta-acciones > .btn:first-child {
+flex: 1;
+}
+
+.meta-ahorrado {
+border: 0;
+margin: 0;
+padding: 0;
+min-width: 0;
+}
+
 /* --- Resumen: torta de categorías --- */
 
 .dona {

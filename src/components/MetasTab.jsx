@@ -1,29 +1,33 @@
 import { useRef, useState } from "react";
-import { crearMeta, aportarMeta } from "../api";
+import { crearMeta, moverMeta } from "../api";
 import { useAvisos } from "../avisos";
 import { fmtMoney, parseMonto } from "../format";
 import { useValidacion } from "../hooks";
+import { cuentasParaMetas, monedasAhorradas, normalizarMeta, porcentajeMeta, totalMeta } from "../metas";
+import { etiquetaMoneda } from "../monedas";
 import { playChime, playError, playSuccess } from "../sounds";
 import { errorMonto, errorNombreNuevo } from "../validaciones";
 import Campo from "./Campo";
 import Dialog from "./Dialog";
+import InputMonto from "./InputMonto";
 import EditarMetaDialog from "./EditarMetaDialog";
 import MensajeError from "./MensajeError";
 import { Cargando, ErrorEstado, Skeleton, Vacio } from "./Estado";
-import MontoDialog from "./MontoDialog";
+import MoverMetaDialog from "./MoverMetaDialog";
 
-const VACIO = { nombre: "", objetivo: "" };
+const VACIO = { nombre: "", objetivo: "", moneda: "ARS", cuenta: "" };
 
-export default function MetasTab({ metas, onCambio }) {
+export default function MetasTab({ metas, cuentas = [], cotizaciones, monedasActivas = [], onCambio, onCambioCuentas }) {
   const { avisar } = useAvisos();
   const [form, setForm] = useState(VACIO);
   const [abierto, setAbierto] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [errorForm, setErrorForm] = useState("");
-  const [aportando, setAportando] = useState(null);
+  const [moviendo, setMoviendo] = useState(null); // { meta, sacar }
   const [editando, setEditando] = useState(null);
   const nombreRef = useRef(null);
-  const lista = metas.data || [];
+  const lista = (metas.data || []).map(normalizarMeta);
+  const opcionesCuenta = cuentasParaMetas(cuentas);
   const v = useValidacion(form, (f) => ({
     nombre: errorNombreNuevo(f.nombre, lista.map((m) => m.nombre), "meta"),
     objetivo: errorMonto(f.objetivo),
@@ -39,7 +43,13 @@ export default function MetasTab({ metas, onCambio }) {
     setEnviando(true);
     setErrorForm("");
     try {
-      await crearMeta({ nombre: form.nombre.trim(), objetivo: parseMonto(form.objetivo), actual: 0 });
+      await crearMeta({
+        nombre: form.nombre.trim(),
+        objetivo: parseMonto(form.objetivo),
+        actual: 0,
+        moneda: form.moneda,
+        cuenta: form.cuenta,
+      });
       playSuccess();
       avisar("Meta creada");
       setForm(VACIO);
@@ -54,23 +64,27 @@ export default function MetasTab({ metas, onCambio }) {
     }
   }
 
-  async function aportar(monto) {
-    const meta = aportando;
+  async function mover(mov) {
+    const { meta } = moviendo;
+    const antes = totalMeta(meta, cotizaciones).total;
     try {
-      await aportarMeta(meta.nombre, monto);
+      await moverMeta(meta.nombre, mov);
     } catch (err) {
       playError();
+      if (err.noDisponible) throw new Error("Falta actualizar el Apps Script con el archivo nuevo de metas.");
       throw err;
     }
-    const llegoAlObjetivo = meta.objetivo > 0 && meta.actual < meta.objetivo && meta.actual + monto >= meta.objetivo;
-    if (llegoAlObjetivo) {
+    const ahorrado = { ...meta.ahorrado, [mov.moneda]: (meta.ahorrado[mov.moneda] || 0) + (mov.sacar ? -mov.monto : mov.monto) };
+    const despues = totalMeta({ ...meta, ahorrado }, cotizaciones).total;
+    if (!mov.sacar && meta.objetivo > 0 && antes < meta.objetivo && despues >= meta.objetivo) {
       playChime();
       avisar(`¡Llegaste a la meta "${meta.nombre}"!`);
     } else {
       playSuccess();
-      avisar("Aporte guardado");
+      avisar(mov.sacar ? (mov.cuenta ? `Volvió a ${mov.cuenta}` : "Listo, lo sacaste") : mov.cuenta ? `Aporte guardado, salió de ${mov.cuenta}` : "Aporte guardado");
     }
     onCambio?.();
+    if (mov.cuenta) onCambioCuentas?.();
   }
 
   let contenido;
@@ -106,7 +120,10 @@ export default function MetasTab({ metas, onCambio }) {
     contenido = (
       <ul className="lista grid-cards">
         {lista.map((g) => {
-          const pct = Math.min(100, Math.round((g.actual / g.objetivo) * 100) || 0);
+          const { total, aproximado } = totalMeta(g, cotizaciones);
+          const pct = porcentajeMeta(total, g.objetivo);
+          const partes = monedasAhorradas(g);
+          const variasMonedas = partes.length > 1 || (partes.length === 1 && partes[0] !== g.moneda);
           return (
             <li className="card" key={g.nombre}>
               <div className="fila-separada">
@@ -117,7 +134,8 @@ export default function MetasTab({ metas, onCambio }) {
               </div>
               <div className="fila-separada">
                 <span className="texto-tenue">
-                  {fmtMoney(g.actual)} de {fmtMoney(g.objetivo)}
+                  {aproximado || variasMonedas ? "≈ " : ""}
+                  {fmtMoney(total, g.moneda)} de {fmtMoney(g.objetivo, g.moneda)}
                 </span>
                 <span className="negrita">{pct}%</span>
               </div>
@@ -131,10 +149,28 @@ export default function MetasTab({ metas, onCambio }) {
               >
                 <div className="progreso-relleno" style={{ "--pct": `${pct}%` }} />
               </div>
-              <button type="button" className="btn btn-secondary" onClick={() => setAportando(g)}>
-                <i className="ph ph-plus" aria-hidden="true" />
-                Sumar aporte
-              </button>
+              {(variasMonedas || g.cuenta) && (
+                <p className="texto-chico texto-tenue meta-detalle">
+                  {variasMonedas && <span>{partes.map((c) => fmtMoney(g.ahorrado[c], c)).join(" + ")}</span>}
+                  {g.cuenta && (
+                    <span>
+                      <i className="ph ph-bank" aria-hidden="true" /> {g.cuenta}
+                    </span>
+                  )}
+                </p>
+              )}
+              <div className="fila meta-acciones">
+                <button type="button" className="btn btn-secondary" onClick={() => setMoviendo({ meta: g, sacar: false })}>
+                  <i className="ph ph-plus" aria-hidden="true" />
+                  Sumar aporte
+                </button>
+                {partes.length > 0 && (
+                  <button type="button" className="btn btn-secondary" onClick={() => setMoviendo({ meta: g, sacar: true })}>
+                    <i className="ph ph-minus" aria-hidden="true" />
+                    Sacar
+                  </button>
+                )}
+              </div>
             </li>
           );
         })}
@@ -156,36 +192,59 @@ export default function MetasTab({ metas, onCambio }) {
           Nueva meta
         </h2>
       )}
+      <Campo etiqueta="Nombre" error={v.visible("nombre")}>
+        {(p) => (
+          <input
+            {...p}
+            ref={nombreRef}
+            className="input"
+            value={form.nombre}
+            onChange={(e) => campo("nombre", e.target.value)}
+            onBlur={() => v.tocar("nombre")}
+            placeholder="Ej: Vacaciones"
+          />
+        )}
+      </Campo>
       <div className="fila-2">
-        <Campo etiqueta="Nombre" error={v.visible("nombre")}>
-          {(p) => (
-            <input
-              {...p}
-              ref={nombreRef}
-              className="input"
-              value={form.nombre}
-              onChange={(e) => campo("nombre", e.target.value)}
-              onBlur={() => v.tocar("nombre")}
-              placeholder="Ej: Vacaciones"
-            />
-          )}
-        </Campo>
         <Campo etiqueta="Cuánto querés juntar" error={v.visible("objetivo")}>
           {(p) => (
-            <input
+            <InputMonto
               {...p}
-              className="input"
-              type="text"
-              inputMode="decimal"
               autoComplete="off"
+              moneda={form.moneda}
               value={form.objetivo}
-              onChange={(e) => campo("objetivo", e.target.value)}
+              onChange={(valor) => campo("objetivo", valor)}
               onBlur={() => v.tocar("objetivo")}
               placeholder="0"
             />
           )}
         </Campo>
+        <Campo etiqueta="Moneda">
+          {(p) => (
+            <select {...p} className="input" value={form.moneda} onChange={(e) => campo("moneda", e.target.value)}>
+              {["ARS", ...monedasActivas].map((m) => (
+                <option key={m} value={m}>
+                  {etiquetaMoneda(m)}
+                </option>
+              ))}
+            </select>
+          )}
+        </Campo>
       </div>
+      {opcionesCuenta.length > 0 && (
+        <Campo etiqueta="De qué cuenta sale" ayuda="Al sumar un aporte se descuenta de esa cuenta.">
+          {(p) => (
+            <select {...p} className="input" value={form.cuenta} onChange={(e) => campo("cuenta", e.target.value)}>
+              <option value="">La elijo al aportar</option>
+              {opcionesCuenta.map((c) => (
+                <option key={c.nombre} value={c.nombre}>
+                  {c.nombre}
+                </option>
+              ))}
+            </select>
+          )}
+        </Campo>
+      )}
       {errorForm && (
         <MensajeError>{errorForm}</MensajeError>
       )}
@@ -226,19 +285,21 @@ export default function MetasTab({ metas, onCambio }) {
         <EditarMetaDialog
           meta={editando}
           otrosNombres={lista.filter((m) => m.nombre !== editando.nombre).map((m) => m.nombre)}
+          cuentas={cuentas}
+          monedasActivas={monedasActivas}
           onClose={() => setEditando(null)}
           onGuardado={onCambio}
         />
       )}
 
-      {aportando && (
-        <MontoDialog
-          titulo={`Sumar a "${aportando.nombre}"`}
-          etiqueta="Cuánto sumás"
-          ayuda={`Llevás ${fmtMoney(aportando.actual)} de ${fmtMoney(aportando.objetivo)}`}
-          textoBoton="Sumar aporte"
-          onConfirmar={aportar}
-          onClose={() => setAportando(null)}
+      {moviendo && (
+        <MoverMetaDialog
+          meta={moviendo.meta}
+          sacar={moviendo.sacar}
+          cuentas={cuentas}
+          monedasActivas={monedasActivas}
+          onConfirmar={mover}
+          onClose={() => setMoviendo(null)}
         />
       )}
     </div>

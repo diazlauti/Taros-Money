@@ -826,7 +826,16 @@ export default function PanelPrincipal({ tema, onCambiarTema, onCerrarSesion }) 
               />
             )}
 
-            {activeTab === "metas" && <MetasTab metas={metas} onCambio={metas.recargar} />}
+            {activeTab === "metas" && (
+              <MetasTab
+                metas={metas}
+                cuentas={cuentas.data || []}
+                cotizaciones={cotizaciones}
+                monedasActivas={Object.keys(configMonedas || {})}
+                onCambio={metas.recargar}
+                onCambioCuentas={cuentas.recargar}
+              />
+            )}
 
             {(activeTab === "servicios" || activeTab === "recurrentes") && (
               <ElegirServiciosOSubs actual={activeTab} onCambiar={setActiveTab} />
