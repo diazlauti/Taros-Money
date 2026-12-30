@@ -5,23 +5,28 @@ import { agregarMovimiento, borrarMovimiento, editarMovimiento } from "../sinCon
 import { useAvisos } from "../avisos";
 import { useConfirmar } from "../confirmar";
 import { playBorrar, playClick, playDeshacer, playError, playSuccess } from "../sounds";
-import { fmtMoney, fmtFecha, iconoPorCategoria } from "../format";
+import { fmtMoney, fmtFecha, iconoPorCategoria, parseMonto } from "../format";
 import {
   ORDENES,
   RANGOS,
   RANGO_LOCAL,
+  SIN_CUENTA,
   agruparPorDia,
   categoriasPresentes,
   colorDeCategoria,
+  cuentaDe,
+  cuentasPresentes,
   desdeHaceDias,
   horaCorta,
   nombreDia,
   ordenar,
+  pasaMonto,
   saldosPorDia,
 } from "../movimientos";
 import { PERIODOS } from "../theme";
 import Campo from "./Campo";
 import Dialog from "./Dialog";
+import InputMonto from "./InputMonto";
 import EditarMovimientoDialog from "./EditarMovimientoDialog";
 import { EtiquetaSinSubir } from "./EstadoConexion";
 import { Cargando, ErrorEstado, SkeletonFilas, Vacio } from "./Estado";
@@ -68,10 +73,14 @@ export default function MovimientosTab({
   revisandoMails,
   onRevisarMails,
   filtroInicial = "todos",
+  cuentaInicial = null,
 }) {
   const [filtro, setFiltro] = useState(filtroInicial);
   const [busqueda, setBusqueda] = useState("");
   const [categoriasElegidas, setCategoriasElegidas] = useState([]);
+  const [cuentasElegidas, setCuentasElegidas] = useState(() => (cuentaInicial ? [cuentaInicial] : []));
+  const [montoDesde, setMontoDesde] = useState("");
+  const [montoHasta, setMontoHasta] = useState("");
   const [rangoLocal, setRangoLocal] = useState(null);
   const [orden, setOrden] = useState("recientes");
   const [viendoFiltros, setViendoFiltros] = useState(false);
@@ -104,16 +113,39 @@ export default function MovimientosTab({
   const filtroActivo = filtro === "revisar" && cantidadARevisar === 0 ? "todos" : filtro;
   const eligiendo = filtroActivo === "revisar" && elegidos !== null;
 
+  // Monto «desde/hasta»: vacío o mal escrito = sin límite.
+  const leerMonto = (texto) => {
+    const n = parseMonto(texto);
+    return texto.trim() && n >= 0 ? n : null;
+  };
+  const desde = leerMonto(montoDesde);
+  const hasta = leerMonto(montoHasta);
+  const hayMonto = desde != null || hasta != null;
+  // Si escribió el mismo número en los dos o los dio vuelta, igual funciona.
+  const [minimo, maximo] = desde != null && hasta != null && desde > hasta ? [hasta, desde] : [desde, hasta];
+
   const textoBusqueda = busqueda.trim().toLowerCase();
+  // La búsqueda mira descripción, categoría, cuenta y el monto (ej. «9000» o «9.000»).
+  const numeroBusqueda = String(parseMonto(busqueda.trim()) || "");
   const pasaTipoYBusqueda = (t) => {
     if (filtroActivo === "revisar" && !t.aRevisar) return false;
     if (filtroActivo !== "todos" && filtroActivo !== "revisar" && t.tipo !== filtroActivo) return false;
     if (!textoBusqueda) return true;
-    const descripcion = (t.descripcion || "").toLowerCase();
-    const categoria = (t.categoria || "").toLowerCase();
-    return descripcion.includes(textoBusqueda) || categoria.includes(textoBusqueda);
+    const textos = [t.descripcion, t.categoria, cuentaDe(t)].map((x) => (x || "").toLowerCase());
+    if (textos.some((x) => x.includes(textoBusqueda))) return true;
+    return !!numeroBusqueda && !t.sinMonto && String(Math.abs(Number(t.monto) || 0)).startsWith(numeroBusqueda);
   };
-  const antesDeCategoria = enRango.filter(pasaTipoYBusqueda);
+  const pasaCuenta = (t) => !cuentasElegidas.length || cuentasElegidas.includes(cuentaDe(t));
+  const antesDeCategoria = enRango.filter((t) => pasaTipoYBusqueda(t) && pasaCuenta(t) && pasaMonto(t, minimo, maximo));
+  // Las cuentas se ven siempre todas (las que tienen algo en el período), así
+  // no saltan al elegir; más las elegidas aunque ya no tengan nada.
+  const cuentasChips = [
+    ...cuentasPresentes(enRango, cuentas),
+    ...cuentasElegidas.filter((c) => !enRango.some((t) => cuentaDe(t) === c)),
+  ];
+  // Moneda para el «desde/hasta»: la de las cuentas elegidas si es una sola.
+  const monedasElegidas = [...new Set(cuentasElegidas.map((c) => monedaPorCuenta[c] || "ARS"))];
+  const monedaMonto = monedasElegidas.length === 1 ? monedasElegidas[0] : "ARS";
   // Los chips muestran las categorías que hay con los otros filtros puestos,
   // más las elegidas (para poder sacarlas aunque ya no tengan nada).
   const categoriasChips = [
@@ -130,26 +162,53 @@ export default function MovimientosTab({
   );
   const porFecha = orden === "recientes" || orden === "antiguos";
   // Con todos los movimientos que vinieron (no solo los filtrados): el saldo
-  // de un día depende de todo lo que pasó después.
-  const saldos = useMemo(
-    () => saldosPorDia(combinados, cuentas, monedaPorCuenta, cotizaciones),
-    [combinados, cuentas, monedaPorCuenta, cotizaciones]
-  );
+  // de un día depende de todo lo que pasó después. Filtrando por cuentas, es
+  // el saldo de esas cuentas nomás (en su moneda si son todas de la misma).
+  const claveCuentas = cuentasElegidas.join("\n");
+  const saldos = useMemo(() => {
+    if (!claveCuentas) return saldosPorDia(combinados, cuentas, monedaPorCuenta, cotizaciones);
+    const elegidas = claveCuentas.split("\n");
+    const propias = (cuentas || []).filter((c) => elegidas.includes(c.nombre));
+    const monedas = [...new Set(propias.map((c) => c.moneda || "ARS"))];
+    return saldosPorDia(
+      combinados.filter((t) => elegidas.includes(cuentaDe(t))),
+      propias,
+      monedaPorCuenta,
+      cotizaciones,
+      monedas.length === 1 ? monedas[0] : null,
+    );
+  }, [combinados, cuentas, monedaPorCuenta, cotizaciones, claveCuentas]);
+  const monedaSaldo = (() => {
+    const monedas = [...new Set((cuentas || []).filter((c) => cuentasElegidas.includes(c.nombre)).map((c) => c.moneda || "ARS"))];
+    return monedas.length === 1 ? monedas[0] : "ARS";
+  })();
 
   // Cuántos filtros hay puestos (para el número del botón «Filtros»).
   const cantidadFiltros =
-    (filtroActivo !== "todos" ? 1 : 0) + categoriasElegidas.length + (orden !== "recientes" ? 1 : 0) + (rangoLocal ? 1 : 0);
+    (filtroActivo !== "todos" ? 1 : 0) +
+    categoriasElegidas.length +
+    cuentasElegidas.length +
+    (hayMonto ? 1 : 0) +
+    (orden !== "recientes" ? 1 : 0) +
+    (rangoLocal ? 1 : 0);
 
   function limpiarFiltros() {
     setFiltro("todos");
     setBusqueda("");
     setCategoriasElegidas([]);
+    setCuentasElegidas([]);
+    setMontoDesde("");
+    setMontoHasta("");
     setOrden("recientes");
     setRangoLocal(null);
   }
 
   function alternarCategoria(c) {
     setCategoriasElegidas((prev) => (prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]));
+  }
+
+  function alternarCuenta(c) {
+    setCuentasElegidas((prev) => (prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]));
   }
 
   function elegirRango(r) {
@@ -457,7 +516,7 @@ export default function MovimientosTab({
     );
   } else if (filtrados.length === 0) {
     contenido =
-      textoBusqueda || categoriasElegidas.length || filtroActivo !== "todos" ? (
+      textoBusqueda || categoriasElegidas.length || cuentasElegidas.length || hayMonto || filtroActivo !== "todos" ? (
         <Vacio
           icono="ph ph-funnel-x"
           texto={
@@ -496,7 +555,7 @@ export default function MovimientosTab({
                   {nombreDia(grupo.fecha)}
                 </h2>
                 {saldo !== undefined && (
-                  <p className="mov-dia-saldo texto-tenue">Saldo del día {fmtMoney(saldo)}</p>
+                  <p className="mov-dia-saldo texto-tenue">Saldo del día {fmtMoney(saldo, monedaSaldo)}</p>
                 )}
               </header>
               <ul className="lista">
@@ -655,6 +714,29 @@ export default function MovimientosTab({
               </div>
             </fieldset>
 
+            {cuentasChips.length > 1 && (
+              <fieldset className="field mov-grupo">
+                <legend>Cuentas</legend>
+                <div className="chips" role="group" aria-label="Cuentas">
+                  {cuentasChips.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      className="chip chip-cuenta"
+                      aria-pressed={cuentasElegidas.includes(c)}
+                      onClick={() => alternarCuenta(c)}
+                    >
+                      <i className={c === SIN_CUENTA ? "ph ph-question" : "ph ph-wallet"} aria-hidden="true" />
+                      {c}
+                      {c !== SIN_CUENTA && (monedaPorCuenta[c] || "ARS") !== "ARS" && (
+                        <span className="chip-cuenta-moneda">{monedaPorCuenta[c]}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+
             {categoriasChips.length > 0 && (
               <fieldset className="field mov-grupo">
                 <legend>Categorías</legend>
@@ -675,6 +757,22 @@ export default function MovimientosTab({
                 </div>
               </fieldset>
             )}
+
+            <fieldset className="field mov-grupo">
+              <legend>Monto</legend>
+              <div className="mov-monto">
+                <Campo etiqueta="Desde">
+                  {(p) => (
+                    <InputMonto {...p} moneda={monedaMonto} placeholder="0" value={montoDesde} onChange={setMontoDesde} />
+                  )}
+                </Campo>
+                <Campo etiqueta="Hasta">
+                  {(p) => (
+                    <InputMonto {...p} moneda={monedaMonto} placeholder="Sin límite" value={montoHasta} onChange={setMontoHasta} />
+                  )}
+                </Campo>
+              </div>
+            </fieldset>
 
             <fieldset className="field mov-grupo">
               <legend>Período</legend>
