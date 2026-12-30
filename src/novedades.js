@@ -3,6 +3,13 @@
 // se reutilizan ids: con eso se sabe cuáles ya leyó cada uno).
 export const NOVEDADES = [
   {
+    id: "2026-12-25-tarito-saldos",
+    fecha: "2026-12-25",
+    icono: "ph ph-wallet",
+    titulo: "Preguntale a Tarito cuánto tenés",
+    texto: "Escribile «¿cuánto tengo?» o «saldos» y te pasa la plata de cada cuenta, con el total. También «¿cuánto me queda en mp?» para una sola.",
+  },
+  {
     id: "2026-12-23-tarito-fotos",
     fecha: "2026-12-23",
     icono: "ph ph-camera",
